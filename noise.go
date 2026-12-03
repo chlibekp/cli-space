@@ -116,18 +116,51 @@ func Craters(p Vec3, freq float64, seed int) float64 {
 	q := p.Mul(freq)
 	cx, cy, cz := int(math.Floor(q.X)), int(math.Floor(q.Y)), int(math.Floor(q.Z))
 	h := 0.0
+	// a crater reaches at most 0.8 from its centre, which lies inside its
+	// cell: skip neighbour cells whose box is further than that from q
+	fx, fy, fz := q.X-float64(cx), q.Y-float64(cy), q.Z-float64(cz)
+	gap := func(f float64, d int) float64 {
+		switch d {
+		case -1:
+			return f * f
+		case 1:
+			return (1 - f) * (1 - f)
+		}
+		return 0
+	}
 	for dx := -1; dx <= 1; dx++ {
+		gx := gap(fx, dx)
+		if gx >= 0.64 {
+			continue
+		}
 		for dy := -1; dy <= 1; dy++ {
+			gy := gx + gap(fy, dy)
+			if gy >= 0.64 {
+				continue
+			}
 			for dz := -1; dz <= 1; dz++ {
+				if gy+gap(fz, dz) >= 0.64 {
+					continue
+				}
 				x, y, z := cx+dx, cy+dy, cz+dz
 				hs := hash3(x+seed*31, y-seed*17, z+seed*7)
 				if hs&3 == 0 { // ~25% of cells empty
 					continue
 				}
 				c := Vec3{float64(x) + hashf(hs), float64(y) + hashf(hs*7919), float64(z) + hashf(hs*104729)}
-				r := 0.15 + 0.35*math.Pow(hashf(hs*31337), 2.5)
-				d := q.Sub(c).Len() / r
-				if d < 1.6 {
+				// test the squared distance first: most cells are out of reach
+				dv := q.Sub(c)
+				d2 := dv.Dot(dv)
+				if d2 >= 0.8*0.8 { // 1.6 × the largest radius (0.5)
+					continue
+				}
+				hr := hashf(hs * 31337)
+				r := 0.15 + 0.35*hr*hr*math.Sqrt(hr) // hr^2.5, without math.Pow
+				if d2 >= 1.6*1.6*r*r {
+					continue
+				}
+				d := math.Sqrt(d2) / r
+				{
 					// bowl + raised rim + gentle ejecta falloff
 					var v float64
 					if d < 1 {

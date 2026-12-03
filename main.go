@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// benchRGBA is the -bench -native output buffer (the window's tone-mapped frame).
+var benchRGBA []byte
+
 func main() {
 	ship := flag.Int("ship", 0, "ship index to skip the title screen with (1-6); 0 shows the title")
 	start := flag.Int("start", 1, "start location (1-8) when using -ship; 1 is docked at Meridian Station")
@@ -223,7 +226,14 @@ func main() {
 					g.layout()
 					g.RenderFrame(0.033)
 					g.drawHUD()
-					g.T.Frame(g.R.FB, g.R.W, g.R.H, g.Ov)
+					if g.T.Native {
+						if len(benchRGBA) != g.R.W*g.R.H*4 {
+							benchRGBA = make([]byte, g.R.W*g.R.H*4)
+						}
+						tonemapRGBA(g.R.FB, g.R.W, g.R.H, benchRGBA)
+					} else {
+						g.T.Frame(g.R.FB, g.R.W, g.R.H, g.Ov)
+					}
 				}
 				el := time.Since(t0)
 				fmt.Fprintf(os.Stderr, "%d frames, %.1f ms/frame (%.0f fps)\n", *bench, float64(el.Milliseconds())/float64(*bench), float64(*bench)/el.Seconds())
