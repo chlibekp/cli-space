@@ -174,6 +174,8 @@ func (r *Renderer) computeExposure() {
 	irr := lum / math.Max(d*d, 1e-6)
 	e := 1 / math.Max(irr, 1e-9)
 	e = math.Pow(clamp(e, 0.05, 5000), 0.75)
+	// eye adaptation: inside a daylit atmosphere (stars washed out) open up a little
+	e *= 1 + 0.8*(1-clamp(r.StarDim, 0, 1))
 	r.Exposure = e
 }
 
@@ -360,7 +362,7 @@ func (r *Renderer) drawBodies() {
 				m := -26.74 - 2.5*math.Log10(0.4*phase*math.Pow(b.Radius/dist, 2)*irr+1e-30)
 				pi.Mag = m
 				if front {
-					r.point(c, starMagIntensity(m), RGB(1, 0.97, 0.92), z)
+					r.point(c, starMagIntensity(m)*math.Max(r.StarDim, 0.02), RGB(1, 0.97, 0.92), z)
 				}
 			} else {
 				r.Meshes = append(r.Meshes, MeshInst{M: b.Mesh, Pos: c, Q: b.Q, Scale: 0.001, Lit: r.sunVisibility(b.Pos)})
@@ -408,7 +410,7 @@ func (r *Renderer) drawBodies() {
 			pi.Mag = m
 			r.Proj[b] = pi
 			if front {
-				r.point(c, starMagIntensity(m), col, z)
+				r.point(c, starMagIntensity(m)*math.Max(r.StarDim, 0.02), col, z)
 			}
 			continue
 		}
@@ -675,6 +677,12 @@ func (r *Renderer) shadePixel(bc *bodyCtx, b *Body, d Vec3, behind Col, behindDe
 			}
 			if t1 > t0 {
 				in, tr := r.scatter(bc, oS, dS, t0, t1)
+				if hitS {
+					// the in-scatter gain is tuned for the sky and limb; haze in
+					// front of the ground is weaker
+					camAlt := oS.Len() - bc.R
+					in = in.Mul(mix(0.1, 0.55, smoothstep(10, 400, camAlt)))
+				}
 				if !hitAny {
 					// stars fade against a bright sky
 					vis := clamp(1-in.Lum()*6, 0, 1)
@@ -717,7 +725,7 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 		g := t1.Mul((h1 - h0) / e).Add(t2.Mul((h2 - h0) / e))
 		strength := 1.0
 		if b.Surf == SEarth {
-			strength = 1.5
+			strength = 0.8
 		}
 		nl2 := nL.Sub(g.Mul(strength)).Norm()
 		n = b.LocalToWorld(nl2)
@@ -759,7 +767,7 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 	// ambient / skylight
 	amb := 0.0015 * r.Exposure
 	if bc.atmo != nil {
-		sky := bc.sunCol.Mul(0.06 * smoothstep(-0.25, 0.3, ndlG) * shadow)
+		sky := bc.sunCol.MulC(RGB(0.8, 0.9, 1.1)).Mul(0.12 * smoothstep(-0.25, 0.3, ndlG) * math.Max(shadow, 0.5))
 		col = col.Add(smp.Albedo.MulC(sky))
 	}
 	col = col.Add(smp.Albedo.Mul(amb))

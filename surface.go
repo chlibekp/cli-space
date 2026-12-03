@@ -65,16 +65,42 @@ func surfaceSample(b *Body, p Vec3, fp float64, t float64, sunDot float64) SurfS
 		col := earthTex.Sample(u, v)
 		land := earthLand.Sample(u, v)
 		lights := earthLights.Sample(u, v)
-		if fp < 0.004 {
-			oct := octFor(fp, 300, 7)
-			n := FBM(p.Mul(300), oct, 2.1, 0.5)
-			col = col.Mul(1 + 0.3*n*land*smoothstep(0.004, 0.001, fp))
+		fpk := fp * b.Radius
+		var east, north Vec3
+		if fpk < 2 {
+			east = Vec3{-math.Sin(lon * deg), math.Cos(lon * deg), 0}
+			north = p.Cross(east)
+		}
+		if fpk < 25 && land > 0.01 {
+			// the texture is ~20 km per pixel: add terrain tone, vegetation/soil
+			// variation and, up close, a patchwork of fields
+			q := p.Mul(b.Radius)
+			k := smoothstep(25, 8, fpk) * land
+			n1 := FBM(q.Mul(0.04), octFor(fpk, 0.04, 8), 2.1, 0.5)
+			veg := smoothstep(-0.35, 0.35, FBM(q.Mul(0.12).Add(V(11, 2, 5)), octFor(fpk, 0.12, 4), 2, 0.5))
+			g := col.MulC(RGB(0.75, 1.15, 0.65))
+			br := col.MulC(RGB(1.3, 1.05, 0.8))
+			c2 := g.Lerp(br, veg).Mul(1 + 0.8*n1)
+			if fpk < 1.5 {
+				x, y := q.Dot(east), q.Dot(north)
+				// fields ~400 m, rotated a little per 3 km block
+				bx, by := math.Floor(x/3), math.Floor(y/3)
+				a := hashf(hash3(int(bx), int(by), 7)) * 0.6
+				fx := x*math.Cos(a) - y*math.Sin(a)
+				fy := x*math.Sin(a) + y*math.Cos(a)
+				h := hash3(int(math.Floor(fx/0.4)), int(math.Floor(fy/0.45)), 3)
+				fv := hashf(h)
+				fc := RGB(0.75+0.5*fv, 0.8+0.45*hashf(h>>5), 0.7+0.4*fv)
+				c2 = c2.Lerp(c2.MulC(fc), smoothstep(1.5, 0.4, fpk)*0.8)
+			}
+			col = col.Lerp(c2, k)
 		}
 		// lights: the texture holds an urbanisation density; seen from afar a pixel
 		// glows with the average, up close it breaks into towns, districts and streets
 		dens := clamp(lights/1.4, 0, 1)
 		lights = math.Pow(dens, 1.4) * 0.9
-		if fpk := fp * b.Radius; dens > 0.005 && fpk < 40 {
+		urbanK := dens
+		if dens > 0.005 && fpk < 40 {
 			q := p.Mul(b.Radius)
 			fk := smoothstep(40, 15, fpk)
 			// towns, districts and parks emerge as the footprint shrinks
@@ -95,9 +121,8 @@ func surfaceSample(b *Body, p Vec3, fp float64, t float64, sunDot float64) SurfS
 				near *= 1 + smoothstep(2, 0.5, fpk)*0.8*sp
 			}
 			lights = lights*(1-fk) + near*fk
+			urbanK = mix(dens, mask*(0.4+0.6*dens), fk)
 			if fp*b.Radius < 0.15 {
-				east := Vec3{-math.Sin(lon * deg), math.Cos(lon * deg), 0}
-				north := p.Cross(east)
 				x, y := q.Dot(east), q.Dot(north)
 				grid := streetGrid(x, y, 0.12) + 0.6*streetGrid(x*0.2, y*0.2, 0.12)
 				f := smoothstep(0.15, 0.04, fp*b.Radius)
@@ -107,7 +132,7 @@ func surfaceSample(b *Body, p Vec3, fp float64, t float64, sunDot float64) SurfS
 		water := 1 - land
 		deep := RGB(0.002, 0.012, 0.035)
 		col = col.Lerp(col.Mul(0.55).Lerp(deep, 0.35), water)
-		urban := clamp(dens*0.6, 0, 0.6) * land
+		urban := clamp(urbanK*0.6, 0, 0.6) * land
 		col = col.Lerp(RGB(0.09, 0.085, 0.08), urban)
 		s.Albedo = col
 		s.Spec = water
@@ -407,7 +432,12 @@ func surfaceHeight(b *Body, p Vec3, fp float64) float64 {
 		if land < 0.05 {
 			return 0
 		}
-		return Ridged(p.Mul(25), octFor(fp, 25, 10)) * 0.0012 * land
+		// relief only in mountain belts; plains stay flat
+		mtn := smoothstep(0.05, 0.45, FBM(p.Mul(5).Add(V(3, 1, 7)), 4, 2, 0.5))
+		if mtn <= 0 {
+			return 0
+		}
+		return Ridged(p.Mul(25), octFor(fp, 25, 9)) * 0.0006 * land * mtn
 	case SEuropa, STriton, SEnceladus:
 		return Ridged(p.Mul(6), octFor(fp, 6, 7)) * 0.002
 	case SLava, SOcean, SEyeball, SPluto, SIo, STitan:

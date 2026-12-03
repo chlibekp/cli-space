@@ -750,7 +750,7 @@ func (g *Game) RenderFrame(dt float64) {
 	r.CamQ = q
 	r.T = g.SimT
 	r.FOV = fovLevels[g.FOVIdx] * deg
-	r.StarDim = 1
+	r.StarDim = daylightStarDim(s.Ref, pos, s.Sys.Star)
 	r.Meshes = r.Meshes[:0]
 	lit := 1.0
 	if g.Cam != CamCockpit {
@@ -964,3 +964,21 @@ func (g *Game) renderTitle(dt float64) {
 }
 
 var titleMeshes = map[int]*Mesh{}
+
+// daylightStarDim hides the stars behind a sunlit sky when the camera is inside
+// an atmosphere on the day side.
+func daylightStarDim(ref *Body, cam Vec3, star *Body) float64 {
+	if ref == nil || ref.Atmo == nil {
+		return 1
+	}
+	a := ref.Atmo
+	v := cam.Sub(ref.Pos)
+	alt := v.Len() - ref.Radius
+	if alt > a.H {
+		return 1
+	}
+	tau := (a.BetaR.Y*a.HR*math.Exp(-math.Max(alt, 0)/a.HR) + a.BetaM*a.HM*math.Exp(-math.Max(alt, 0)/a.HM))
+	sunUp := star.Pos.Sub(cam).Norm().Dot(v.Norm())
+	day := smoothstep(-0.18, 0.05, sunUp)
+	return math.Exp(-day * tau * 300)
+}

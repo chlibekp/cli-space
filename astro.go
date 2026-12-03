@@ -235,8 +235,10 @@ func (b *Body) SurfaceRadius(dirWorld Vec3) float64 {
 	if b.Flat == 0 {
 		return b.Radius
 	}
+	// exact radius of the oblate spheroid along this direction
 	z := dirWorld.Norm().Dot(b.AZ)
-	return b.Radius * (1 - b.Flat*z*z)
+	k := 1 / (1 - b.Flat)
+	return b.Radius / math.Sqrt(1+z*z*(k*k-1))
 }
 
 func (b *Body) Solid() bool {
@@ -360,8 +362,8 @@ func (u *Universe) updateBody(b *Body, t, h float64) {
 	switch b.Kind {
 	case KCity:
 		p := b.Parent
-		local := latLonVec(b.Lat, b.Lon).Mul(p.Radius)
-		r := p.LocalToWorld(local)
+		r := p.LocalToWorld(latLonVec(b.Lat, b.Lon))
+		r = r.Mul(p.SurfaceRadius(r))
 		b.Pos = ppos.Add(r)
 		b.Vel = pvel.Add(p.AZ.Mul(p.Omega).Cross(r))
 		b.AZ = r.Norm()
