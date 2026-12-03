@@ -73,6 +73,7 @@ type Ship struct {
 	QDist0   float64
 	QJump    bool
 	QOffset  float64
+	QArrDir  Vec3 // arrival direction from the target, chosen at the start of travel
 	Thrust   Vec3 // last commanded thrust (body frame, fraction)
 	AutoAlign bool
 	Gs       float64
@@ -506,6 +507,9 @@ func (s *Ship) destination(g *Game) Vec3 {
 		up := t.Pos.Sub(t.Parent.Pos).Norm()
 		return tp.Add(up.Mul(60))
 	}
+	if s.QArrDir != (Vec3{}) {
+		return tp.Add(s.QArrDir.Mul(s.QOffset))
+	}
 	p := s.Pos()
 	dir := p.Sub(tp)
 	if dir.Len2() == 0 {
@@ -634,6 +638,7 @@ func (g *Game) EngageQuantum() {
 }
 
 func (s *Ship) beginTravel(g *Game) {
+	s.QArrDir = s.sunlitArrival(g)
 	dest := s.destination(g)
 	dist := dest.Sub(s.Pos()).Len()
 	s.QS = QTravel
@@ -687,6 +692,7 @@ func (s *Ship) exitTravel(g *Game, arrived bool) {
 		s.Frame = t.Vel.Sub(s.Ref.Vel)
 	case t != nil && arrived && t.Kind == KCity:
 		s.Frame = s.airVel()
+		s.Q = s.levelOff(t.Parent, 30) // nose down towards the city lights
 	case t != nil && arrived && t.Sys == s.Sys && t != s.Ref && t.Kind != KStar:
 		s.Frame = t.Vel.Sub(s.Ref.Vel)
 	default:
@@ -698,5 +704,65 @@ func (s *Ship) exitTravel(g *Game, arrived bool) {
 	if arrived && t != nil {
 		g.Msg("Arrived: " + t.Name)
 	}
+	if arrived && t != nil && t.Kind != KCity {
+		s.AutoAlign = true // turn to face what we came to see
+	}
 	s.QTarget = nil
+	s.QArrDir = Vec3{}
+}
+
+// sunlitArrival picks the arrival direction for planets and moons: swung from the
+// approach direction towards the day side (up to 55 degrees) so that the traveller
+// does not drop out of quantum over a pitch-black night side, as long as the
+// straight path stays clear of the body.
+func (s *Ship) sunlitArrival(g *Game) Vec3 {
+	t := s.QTarget
+	if t == nil || t.Kind == KStation || t.Kind == KCity || t.Kind == KStar || t.Sys != s.Sys {
+		return Vec3{}
+	}
+	tp := g.targetPos(t, s)
+	p := s.Pos()
+	dir := p.Sub(tp).Norm()
+	sun := s.Sys.Star.Pos.Sub(tp).Norm()
+	ang := math.Acos(clamp(dir.Dot(sun), -1, 1))
+	axis := dir.Cross(sun)
+	if axis.Len2() < 1e-12 {
+		return dir
+	}
+	clearR := t.Radius * 1.05
+	if t.Atmo != nil {
+		clearR = t.Radius + t.Atmo.H
+	}
+	for _, a := range []float64{55, 40, 25, 10, 0} {
+		r := math.Min(ang, a*deg)
+		d := QAxisAngle(axis, r).Rotate(dir)
+		dest := tp.Add(d.Mul(s.QOffset))
+		if segDist(p, dest, tp) > clearR {
+			return d
+		}
+	}
+	return dir
+}
+
+// segDist is the distance from point c to the segment a-b.
+func segDist(a, b, c Vec3) float64 {
+	ab := b.Sub(a)
+	l2 := ab.Len2()
+	if l2 == 0 {
+		return c.Sub(a).Len()
+	}
+	u := clamp(c.Sub(a).Dot(ab)/l2, 0, 1)
+	return a.Add(ab.Mul(u)).Sub(c).Len()
+}
+
+// levelOff returns an orientation level with body b's horizon, facing north and
+// pitched down by pitch degrees.
+func (s *Ship) levelOff(b *Body, pitch float64) Quat {
+	up := s.Pos().Sub(b.Pos).Norm()
+	north := b.AZ.Sub(up.Mul(b.AZ.Dot(up)))
+	if north.Len2() < 1e-9 {
+		north = b.AX.Sub(up.Mul(b.AX.Dot(up)))
+	}
+	north = north.Norm()
+	return QLookAt(north.Mul(math.Cos(pitch*deg)).Sub(up.Mul(math.Sin(pitch*deg))), up)
 }

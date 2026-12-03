@@ -53,13 +53,24 @@ func (g *Game) renderMap() {
 	default:
 		c = s.Pos()
 	}
-	kpp := 80 * AU / float64(r.W) * g.MapZoom
+	// default zoom frames the outermost planet of the system
+	maxR := 0.0
+	for _, b := range sys.Bodies {
+		if b.Parent == sys.Star && (b.Kind == KPlanet || b.Kind == KDwarf) {
+			maxR = math.Max(maxR, b.Pos.Sub(sys.Star.Pos).Len())
+		}
+	}
+	span := 80 * AU
+	if maxR > 0 {
+		span = math.Max(maxR*2.6, 0.05*AU)
+	}
+	kpp := span / float64(r.W) * g.MapZoom
 	cx, cy := float64(r.W)/2, float64(r.H)/2
 	proj := func(p Vec3) (float64, float64) {
 		return cx + (p.X-c.X)/kpp, cy - (p.Y-c.Y)/kpp/r.Aspect
 	}
 	// distance rings around the star (AU)
-	for _, au := range []float64{1, 5, 10, 30, 100} {
+	for _, au := range []float64{0.01, 0.05, 0.1, 0.5, 1, 5, 10, 30, 100} {
 		rp := au * AU / kpp
 		if rp < 4 || rp > float64(r.W)*2 {
 			continue

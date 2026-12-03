@@ -864,7 +864,10 @@ func (g *Game) Run(fps float64) {
 		if dt <= 0 {
 			dt = 1e-3
 		}
-		g.fps = g.fps*0.9 + 0.1/dt
+		if g.fps == 0 {
+			g.fps = fps
+		}
+		g.fps = g.fps*0.9 + 0.1/math.Max(dt, frameDur.Seconds()*0.5)
 		if t.UpdateSize() {
 			os.Stdout.WriteString("\x1b[2J")
 		}

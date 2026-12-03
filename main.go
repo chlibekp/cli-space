@@ -212,6 +212,9 @@ func (g *Game) placeNear(name string, alt float64, look string, lat, lon float64
 		s.Frame = s.RelVel
 	} else {
 		s.Rel = b.Pos.Sub(ref.Pos).Add(dir.Mul(ref.Radius + alt))
+		if b.Kind == KCity {
+			s.Rel = dir.Mul(b.Pos.Sub(ref.Pos).Len() + alt)
+		}
 		s.Frame = s.defaultFrame()
 		s.RelVel = s.Frame
 	}
@@ -238,6 +241,9 @@ func (g *Game) placeNear(name string, alt float64, look string, lat, lon float64
 		}
 	}
 	s.Q = QLookAt(to, upHint)
+	if b.Kind == KCity && look == "" {
+		s.Q = s.levelOff(ref, 30)
+	}
 	g.camQ = s.Q
 	g.Target = lt
 }

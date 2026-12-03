@@ -118,9 +118,11 @@ func (g *Game) drawHUD() {
 	W, H := g.T.Cols, g.T.Rows
 	if g.MapOpen {
 		g.drawMapLabels()
-	} else {
+	} else if !g.HelpOpen && !g.NavOpen {
 		g.drawLabels()
 		g.drawTargetMarker()
+	}
+	if !g.MapOpen {
 		// crosshair / boresight
 		var bx, by float64
 		if g.Cam == CamCockpit {
@@ -358,7 +360,7 @@ func (g *Game) drawTargetMarker() {
 		vr := int(math.Max(1, (rad+1)*float64(g.T.Rows)/float64(r.H)/r.Aspect))
 		if hr > W/2 {
 			// target fills the screen: just label it
-			ov.Text(cx-len(label)/2, cy, label, cTarget)
+			ov.Text(cx-len([]rune(label))/2, cy+2, label, cTarget)
 			return
 		}
 		ov.Set(cx-hr, cy-vr, '┌', cTarget)

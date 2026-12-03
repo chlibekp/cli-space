@@ -333,6 +333,8 @@ type bodyCtx struct {
 	isStar   bool
 	starCol  Col
 	starInt  float64
+	psDir    Vec3 // direction to the parent planet (planetshine)
+	psCol    Col  // planetshine irradiance * exposure
 }
 
 func (r *Renderer) drawBodies() {
@@ -482,6 +484,25 @@ func (r *Renderer) makeCtx(b *Body, c Vec3, dist float64) *bodyCtx {
 		bc.Ra = b.Radius + b.Atmo.H
 		bc.clouds = b.Atmo.Clouds
 		bc.Rc = b.Radius + 5
+	}
+	// planetshine: sunlight reflected by the parent planet onto a moon. Exaggerated
+	// (eye adaptation) so the night side of a moon is faintly visible, as in reality.
+	if p := b.Parent; p != nil && p.Kind == KPlanet || p != nil && p.Kind == KDwarf {
+		v := p.Pos.Sub(b.Pos)
+		dp := v.Len()
+		bc.psDir = v.Mul(1 / dp)
+		pirr, pL := starIrradiance(star, p.Pos)
+		phase := 0.5 * (1 + pL.Dot(bc.psDir.Neg()))
+		alb := p.Albedo
+		if alb == 0 {
+			alb = 0.3
+		}
+		e := pirr * alb * (p.Radius / dp) * (p.Radius / dp) * phase * 700
+		pc := RGB(0.75, 0.85, 1)
+		if p.Tint != (Col{}) {
+			pc = p.Tint
+		}
+		bc.psCol = pc.Mul(e * r.Exposure)
 	}
 	// shadow casters
 	add := func(o *Body) {
@@ -742,6 +763,9 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 		col = col.Add(smp.Albedo.MulC(sky))
 	}
 	col = col.Add(smp.Albedo.Mul(amb))
+	if bc.psCol != (Col{}) {
+		col = col.Add(smp.Albedo.MulC(bc.psCol).Mul(math.Max(0, n.Dot(bc.psDir))))
+	}
 	if b.Surf == SEarth {
 		// faint moonlight / airglow so coastlines show on the night side
 		col = col.Add(smp.Albedo.MulC(RGB(0.5, 0.6, 1)).Mul(0.012 * smoothstep(0.1, -0.2, ndlG)))
@@ -758,7 +782,7 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 	if smp.Lights > 0.001 {
 		night := smoothstep(0.08, -0.12, ndlG)
 		k := smp.Lights * night * 0.35 * math.Sqrt(clamp(r.Exposure, 0.5, 4))
-		col = col.Add(RGB(1.0, 0.62, 0.25).Mul(k))
+		col = col.Add(RGB(1.0, 0.68, 0.34).Mul(k))
 	}
 	col = col.Add(smp.Emit.Mul(math.Max(1, math.Sqrt(r.Exposure))))
 	// clouds over the surface

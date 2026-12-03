@@ -69,26 +69,45 @@ func surfaceSample(b *Body, p Vec3, fp float64, t float64, sunDot float64) SurfS
 			oct := octFor(fp, 300, 7)
 			n := FBM(p.Mul(300), oct, 2.1, 0.5)
 			col = col.Mul(1 + 0.3*n*land*smoothstep(0.004, 0.001, fp))
-			if lights > 0.02 && fp*b.Radius < 4 {
-				// break city lights into neighbourhoods and streets when close
-				q := p.Mul(b.Radius)
-				fk := smoothstep(4, 1.5, fp*b.Radius)
-				nl := FBM(q.Mul(0.25), octFor(fp*b.Radius, 0.25, 4), 2, 0.55)
-				lights *= 1 - fk + fk*clamp(0.65+1.6*nl, 0, 2)
-				if fp*b.Radius < 0.15 {
-					east := Vec3{-math.Sin(lon * deg), math.Cos(lon * deg), 0}
-					north := p.Cross(east)
-					x, y := q.Dot(east), q.Dot(north)
-					grid := streetGrid(x, y, 0.12) + 0.6*streetGrid(x*0.2, y*0.2, 0.12)
-					f := smoothstep(0.15, 0.04, fp*b.Radius)
-					lights *= 1 - f + f*(0.15+1.4*grid)
-				}
+		}
+		// lights: the texture holds an urbanisation density; seen from afar a pixel
+		// glows with the average, up close it breaks into towns, districts and streets
+		dens := clamp(lights/1.4, 0, 1)
+		lights = math.Pow(dens, 1.4) * 0.9
+		if fpk := fp * b.Radius; dens > 0.005 && fpk < 40 {
+			q := p.Mul(b.Radius)
+			fk := smoothstep(40, 15, fpk)
+			// towns, districts and parks emerge as the footprint shrinks
+			nl := FBM(q.Mul(0.035), octFor(fpk, 0.035, 7), 2.1, 0.55)
+			th := 0.28 - 0.75*dens
+			mask := smoothstep(th, th+0.08, nl)
+			// brightness: bright centres and arterial roads, dim residential sprawl
+			hot := FBM(q.Mul(0.25).Add(V(3, 9, 2)), octFor(fpk, 0.25, 3), 2, 0.5)
+			near := mask * (0.12 + 0.35*dens) * (0.35 + 1.6*smoothstep(-0.2, 0.55, hot+0.4*(nl-th)))
+			if fpk < 6 {
+				r1 := 1 - math.Abs(Noise3(q.X*0.06, q.Y*0.06, q.Z*0.06))
+				r2 := 1 - math.Abs(Noise3(q.X*0.17+4, q.Y*0.17, q.Z*0.17))
+				road := math.Max(smoothstep(0.965, 0.995, r1), 0.7*smoothstep(0.97, 0.995, r2))
+				near += road * smoothstep(6, 2, fpk) * (0.4 + 0.6*dens) * smoothstep(th-0.3, th, nl)
+			}
+			if fpk < 2 {
+				sp := Noise3(q.X*3, q.Y*3, q.Z*3)
+				near *= 1 + smoothstep(2, 0.5, fpk)*0.8*sp
+			}
+			lights = lights*(1-fk) + near*fk
+			if fp*b.Radius < 0.15 {
+				east := Vec3{-math.Sin(lon * deg), math.Cos(lon * deg), 0}
+				north := p.Cross(east)
+				x, y := q.Dot(east), q.Dot(north)
+				grid := streetGrid(x, y, 0.12) + 0.6*streetGrid(x*0.2, y*0.2, 0.12)
+				f := smoothstep(0.15, 0.04, fp*b.Radius)
+				lights *= 1 - f + f*(0.15+1.4*grid)
 			}
 		}
 		water := 1 - land
 		deep := RGB(0.002, 0.012, 0.035)
 		col = col.Lerp(col.Mul(0.55).Lerp(deep, 0.35), water)
-		urban := clamp(lights*0.5, 0, 0.6) * land
+		urban := clamp(dens*0.6, 0, 0.6) * land
 		col = col.Lerp(RGB(0.09, 0.085, 0.08), urban)
 		s.Albedo = col
 		s.Spec = water
