@@ -33,6 +33,13 @@ type Term struct {
 	out8    []byte
 	Mouse   bool
 	raw     bool
+
+	// Native: the picture is drawn with real pixels (window or PNG), not
+	// character cells. PW x PH is the size of the rendered image; the
+	// overlay keeps its Cols x Rows text grid and is drawn on top.
+	Native    bool
+	CanNative bool // the front end can show native pixels (window)
+	PW, PH    int
 }
 
 func OpenTerm() (*Term, error) {

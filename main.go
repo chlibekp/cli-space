@@ -38,6 +38,11 @@ func main() {
 	conPage := flag.Int("console", 0, "with -shot: show the systems console page 1-6")
 	termOut := flag.Bool("term", false, "draw in this terminal instead of opening a window")
 	mute := flag.Bool("mute", false, "start with sound muted (toggle in game with ;)")
+	cells := flag.Bool("cells", false, "window: draw the picture with character cells like a terminal")
+	native := flag.Bool("native", false, "with -shot: render real pixels (like the window) instead of character cells")
+	pw := flag.Int("pw", 1280, "with -shot -native: image width in pixels")
+	ph := flag.Int("ph", 720, "with -shot -native: image height in pixels")
+	rscale := flag.Float64("rs", 1, "with -shot -native: render scale (2 = half resolution, upscaled)")
 	simS := flag.Float64("sim", 0, "with -shot: simulate this many seconds of flight first (throttle up, then coast)")
 	flag.Parse()
 
@@ -116,7 +121,15 @@ func main() {
 
 	if *shot != "" {
 		g.T = &Term{Cols: *sw, Rows: *sh, Mode: pickMode(), Px: px}
+		if *native {
+			g.T.Native = true
+			g.T.Cols, g.T.Rows = *pw/8, *ph/16
+			g.T.PW, g.T.PH = int(float64(*pw) / *rscale), int(float64(*ph) / *rscale)
+		}
 		setup()
+		if shotHook != nil {
+			shotHook(g)
+		}
 		g.MapOpen = *mapView
 		g.layout()
 		g.U.Update(g.SimT)
@@ -175,6 +188,17 @@ func main() {
 				fmt.Fprintf(os.Stderr, "%d frames, %.1f ms/frame (%.0f fps)\n", *bench, float64(el.Milliseconds())/float64(*bench), float64(*bench)/el.Seconds())
 			}
 		}
+		if *native {
+			img := composeShot(g.R, g.Ov, *pw, *ph)
+			f, err := os.Create(*shot)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			png.Encode(f, img)
+			f.Close()
+			return
+		}
 		if err := writePNG(*shot, g.R); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -208,6 +232,8 @@ func main() {
 			wmode = pickMode()
 		}
 		g.T = &Term{Cols: 160, Rows: 50, Mode: wmode, Px: wpx}
+		g.T.Native = !*cells && *pxFlag == "auto" && *mode == ""
+		g.T.CanNative = true
 		setup()
 		g.MuteStart = *mute
 		if err := runWindow(g, *fps); err != nil {
@@ -247,6 +273,9 @@ func main() {
 	}
 	g.Run(*fps)
 }
+
+// shotHook, when set (by debug code), runs after the game is set up for -shot.
+var shotHook func(g *Game)
 
 // placeNear positions the ship above body `name` for debugging and screenshots.
 func (g *Game) placeNear(name string, alt float64, look string, lat, lon float64) {

@@ -12,7 +12,6 @@ package main
 // slow frames never make the window miss key presses.
 
 import (
-	_ "embed"
 	"errors"
 	"fmt"
 	"image"
@@ -29,9 +28,6 @@ import (
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 )
-
-//go:embed assets/DejaVuSansMono.ttf
-var monoTTF []byte
 
 const windowSupported = true
 
@@ -55,6 +51,10 @@ type winFrame struct {
 	cols     int
 	rows     int
 	consumed bool
+	// native pixel mode: the tone-mapped scene image
+	native   bool
+	scene    []byte
+	scW, scH int
 }
 
 // winInput is what the window collected since the game's last frame.
@@ -84,6 +84,7 @@ type winApp struct {
 	scale   float64
 	sw, sh  int
 	layer   *ebiten.Image
+	sceneI  *ebiten.Image
 	atlasI  *ebiten.Image
 	cur     *winFrame
 	idx     []uint16
@@ -174,6 +175,15 @@ func (a *winApp) Draw(screen *ebiten.Image) {
 			a.layer = ebiten.NewImage(f.lw, f.lh)
 		}
 		a.layer.WritePixels(f.pix)
+		if f.native {
+			if a.sceneI == nil || a.sceneI.Bounds().Dx() != f.scW || a.sceneI.Bounds().Dy() != f.scH {
+				if a.sceneI != nil {
+					a.sceneI.Deallocate()
+				}
+				a.sceneI = ebiten.NewImage(f.scW, f.scH)
+			}
+			a.sceneI.WritePixels(f.scene)
+		}
 		if f.atlas != nil {
 			if a.atlasI == nil || a.atlasI.Bounds().Dx() != f.aw || a.atlasI.Bounds().Dy() != f.ah {
 				if a.atlasI != nil {
@@ -192,6 +202,11 @@ func (a *winApp) Draw(screen *ebiten.Image) {
 	if f == nil || a.layer == nil {
 		a.mu.Unlock()
 		return
+	}
+	if f.native && a.sceneI != nil {
+		op := &ebiten.DrawImageOptions{Filter: ebiten.FilterLinear}
+		op.GeoM.Scale(float64(a.sw)/float64(f.scW), float64(a.sh)/float64(f.scH))
+		screen.DrawImage(a.sceneI, op)
 	}
 	op := &ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
 	op.GeoM.Scale(float64(f.cw)/2, float64(f.ch)/12)
@@ -256,7 +271,11 @@ func (a *winApp) gameLoop() {
 		last = frameStart
 		g.step(dt, a.frameDur)
 		a.mouseOn.Store(g.T.Mouse)
-		a.build(g.T.Cells(g.R.FB, g.R.W, g.R.H, g.Ov))
+		if g.T.Native {
+			a.buildNative()
+		} else {
+			a.build(g.T.Cells(g.R.FB, g.R.W, g.R.H, g.Ov))
+		}
 		el := time.Since(frameStart).Seconds()
 		g.balanceQuality(el, a.frameDur, dt)
 		if el < a.frameDur {
@@ -278,6 +297,61 @@ func (a *winApp) setupCells(in winInput) {
 	cols, rows := max(in.sw/a.cw, 20), max(in.sh/a.ch, 10)
 	t := a.g.T
 	t.Cols, t.Rows = cols, rows
+	if t.Native {
+		g := a.g
+		if g.RScale == 0 {
+			// start near 0.35 megapixels; balanceQuality adjusts from there
+			g.RScale = clamp(math.Sqrt(float64(in.sw*in.sh)/350000), 1, 4)
+		}
+		t.PW = max(int(float64(in.sw)/g.RScale), 32)
+		t.PH = max(int(float64(in.sh)/g.RScale), 32)
+	}
+}
+
+// buildNative hands the window a frame in native pixel mode: the tone-mapped
+// scene plus the HUD layer and text quads.
+func (a *winApp) buildNative() {
+	g := a.g
+	t := g.T
+	cols, rows := t.Cols, t.Rows
+	ov := g.Ov
+	if ov == nil || ov.W != cols || ov.H != rows {
+		return
+	}
+	a.mu.Lock()
+	var f *winFrame
+	for _, b := range a.bufs {
+		if b != a.ready && b != a.cur {
+			f = b
+			break
+		}
+	}
+	sw, sh := a.in.sw, a.in.sh
+	a.mu.Unlock()
+	f.native = true
+	f.scW, f.scH = g.R.W, g.R.H
+	if len(f.scene) != f.scW*f.scH*4 {
+		f.scene = make([]byte, f.scW*f.scH*4)
+	}
+	tonemapRGBA(g.R.FB, g.R.W, g.R.H, f.scene)
+	lw, lh := cols*2, rows*12
+	if len(f.pix) != lw*lh*4 {
+		f.pix = make([]byte, lw*lh*4)
+	}
+	overlayLayer(ov, f.pix)
+	f.lw, f.lh, f.cols, f.rows = lw, lh, cols, rows
+	f.cw, f.ch = a.cw, a.ch
+	f.ox, f.oy = (sw-cols*a.cw)/2, (sh-rows*a.ch)/2
+	f.verts = f.verts[:0]
+	for y := 0; y < rows; y++ {
+		for x := 0; x < cols; x++ {
+			c := &ov.Cells[y*cols+x]
+			if isTextGlyph(c.Ch) {
+				f.verts = a.addGlyph(f.verts, c.Ch, x, y, f.ox, f.oy, c.FG)
+			}
+		}
+	}
+	a.publish(f)
 }
 
 // build turns the cell grid into the pixel layer and glyph quads, and hands
@@ -333,6 +407,12 @@ func (a *winApp) build(cells []OutCell) {
 			}
 		}
 	}
+	f.native = false
+	a.publish(f)
+}
+
+// publish makes a finished frame the next one the window shows.
+func (a *winApp) publish(f *winFrame) {
 	a.mu.Lock()
 	if a.atlasNew {
 		f.atlas = append(f.atlas[:0], a.atlasPix...)
@@ -525,133 +605,3 @@ func (a *winApp) input(cw, ch int) (evs []Event, letters map[string]bool, focusL
 	return
 }
 
-// ---------------------------------------------------------------------------
-// Procedural glyphs: box drawing and braille are drawn to fill the cell
-// exactly, so lines join up between cells like in a good terminal.
-
-// box drawing: weights for left, right, up, down (1 light, 2 heavy, 3 double)
-var boxSeg = map[rune][4]uint8{
-	'─': {1, 1, 0, 0}, '━': {2, 2, 0, 0}, '│': {0, 0, 1, 1}, '┃': {0, 0, 2, 2},
-	'┌': {0, 1, 0, 1}, '┐': {1, 0, 0, 1}, '└': {0, 1, 1, 0}, '┘': {1, 0, 1, 0},
-	'├': {0, 1, 1, 1}, '┤': {1, 0, 1, 1}, '┬': {1, 1, 0, 1}, '┴': {1, 1, 1, 0}, '┼': {1, 1, 1, 1},
-	'╭': {0, 1, 0, 1}, '╮': {1, 0, 0, 1}, '╯': {1, 0, 1, 0}, '╰': {0, 1, 1, 0},
-	'═': {3, 3, 0, 0}, '║': {0, 0, 3, 3}, '╔': {0, 3, 0, 3}, '╗': {3, 0, 0, 3}, '╚': {0, 3, 3, 0}, '╝': {3, 0, 3, 0},
-	'╴': {1, 0, 0, 0}, '╶': {0, 1, 0, 0}, '╵': {0, 0, 1, 0}, '╷': {0, 0, 0, 1},
-}
-
-func drawSpecial(img *image.Alpha, r rune) bool {
-	w, h := img.Rect.Dx(), img.Rect.Dy()
-	fill := func(x0, y0, x1, y1 int) {
-		for y := max(y0, 0); y < min(y1, h); y++ {
-			for x := max(x0, 0); x < min(x1, w); x++ {
-				img.Pix[y*img.Stride+x] = 255
-			}
-		}
-	}
-	t := max(1, (w+4)/8) // light line thickness
-	switch {
-	case r >= 0x2800 && r <= 0x28FF: // braille
-		bits := int(r - 0x2800)
-		pos := [8][2]int{{0, 0}, {0, 1}, {0, 2}, {1, 0}, {1, 1}, {1, 2}, {0, 3}, {1, 3}}
-		d := max(1, w/4)
-		for i, p := range pos {
-			if bits&(1<<i) != 0 {
-				cx := w/4 + p[0]*w/2
-				cy := h/8 + p[1]*h/4
-				fill(cx-d/2, cy-d/2, cx-d/2+d, cy-d/2+d)
-			}
-		}
-		return true
-	case r == '╌': // dashed light horizontal
-		cy := h / 2
-		for x := 0; x < w; x++ {
-			if x%max(2, w/2) < max(1, w/4) {
-				fill(x, cy-t/2, x+1, cy-t/2+t)
-			}
-		}
-		return true
-	case r >= 0x2589 && r <= 0x258F: // left 7/8 .. 1/8 blocks
-		n := 8 - int(r-0x2588)
-		fill(0, 0, (w*n+4)/8, h)
-		return true
-	case r == '▕':
-		fill(w-max(1, w/8), 0, w, h)
-		return true
-	}
-	seg, ok := boxSeg[r]
-	if !ok {
-		return false
-	}
-	cx, cy := w/2, h/2
-	line := func(dir int, wt uint8) {
-		th := t
-		if wt == 2 {
-			th = t * 2
-		}
-		offs := []int{0}
-		if wt == 3 {
-			offs = []int{-t, t}
-		}
-		for _, o := range offs {
-			switch dir {
-			case 0: // left
-				fill(0, cy-th/2+o, cx+th-th/2, cy-th/2+o+th)
-			case 1: // right
-				fill(cx-th/2, cy-th/2+o, w, cy-th/2+o+th)
-			case 2: // up
-				fill(cx-th/2+o, 0, cx-th/2+o+th, cy+th-th/2)
-			case 3: // down
-				fill(cx-th/2+o, cy-th/2, cx-th/2+o+th, h)
-			}
-		}
-	}
-	for d, wt := range seg {
-		if wt > 0 {
-			line(d, wt)
-		}
-	}
-	return true
-}
-
-// blockGrid maps block characters to their pixels on a 2x12 grid per cell
-// (bit r*2+c), which represents every block glyph the renderer uses.
-var blockGrid = map[rune]uint32{}
-
-func init() {
-	add := func(r rune, m, sx, sy int) {
-		var g uint32
-		for row := 0; row < 12; row++ {
-			dy := row * sy / 12
-			for col := 0; col < 2; col++ {
-				dx := col * sx / 2
-				if m&(1<<(dy*sx+dx)) != 0 {
-					g |= 1 << (row*2 + col)
-				}
-			}
-		}
-		blockGrid[r] = g
-	}
-	for px := 0; px < numPx; px++ {
-		d := pxDims[px]
-		for m, gl := range glyphTab[px] {
-			if gl.swap || gl.r == 0 {
-				continue
-			}
-			if _, ok := blockGrid[gl.r]; ok {
-				continue
-			}
-			add(gl.r, m, d[0], d[1])
-		}
-	}
-	// lower eighths ▁..▇ and the upper eighth ▔
-	for n := 1; n <= 7; n++ {
-		var g uint32
-		rows := (12*n + 4) / 8
-		for row := 12 - rows; row < 12; row++ {
-			g |= 3 << (row * 2)
-		}
-		blockGrid[rune(0x2580+n)] = g
-	}
-	blockGrid['▔'] = 3 | 3<<2
-	blockGrid[' '] = 0
-}

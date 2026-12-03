@@ -82,6 +82,7 @@ type Game struct {
 	Snd       audioState
 	MuteStart bool
 
+	RScale    float64 // native pixel mode: screen pixels per rendered pixel
 	fps       float64
 	workEMA   float64 // smoothed time spent per frame (s)
 	slowFor   float64 // seconds spent well over the frame budget
@@ -947,6 +948,21 @@ func (g *Game) balanceQuality(work, budget, dt float64) {
 	}
 	g.workEMA = g.workEMA*0.9 + work*0.1
 	r := g.R
+	if g.T != nil && g.T.Native && g.RScale > 0 {
+		// dynamic resolution: trade pixels for frame rate
+		// first adaptive sampling, then fewer pixels
+		switch {
+		case !r.Adaptive && g.workEMA > budget*0.95:
+			r.Adaptive = true
+		case g.workEMA > budget*1.1 && g.RScale < 3:
+			g.RScale = math.Min(g.RScale*1.03, 3)
+		case g.workEMA < budget*0.6 && g.RScale > 1:
+			g.RScale = math.Max(g.RScale/1.02, 1)
+		case r.Adaptive && g.RScale <= 1 && g.workEMA < budget*0.4:
+			r.Adaptive = false
+		}
+		return
+	}
 	switch {
 	case !r.Adaptive && g.workEMA > budget*0.95:
 		r.Adaptive = true
@@ -966,8 +982,12 @@ func (g *Game) balanceQuality(work, budget, dt float64) {
 
 func (g *Game) layout() {
 	t := g.T
-	sx, sy := t.PixelDims()
-	g.R.Resize(t.Cols*sx, t.Rows*sy, cellAspect*float64(sx)/float64(sy))
+	if t.Native {
+		g.R.Resize(max(t.PW, 16), max(t.PH, 16), float64(t.Rows*max(t.PW, 16))/float64(t.Cols*max(t.PH, 16))*cellAspect)
+	} else {
+		sx, sy := t.PixelDims()
+		g.R.Resize(t.Cols*sx, t.Rows*sy, cellAspect*float64(sx)/float64(sy))
+	}
 	if g.Ov == nil || g.Ov.W != t.Cols || g.Ov.H != t.Rows {
 		g.Ov = NewOverlay(t.Cols, t.Rows)
 	}
@@ -1004,6 +1024,23 @@ func (g *Game) cyclePx() {
 	t := g.T
 	if t.Mode == ModeASCII || t.Mode == ModeMono {
 		t.Mode = ModeTrue
+	}
+	if t.CanNative {
+		// window: native pixels -> 2x3 -> 2x4 -> 1x2 -> 2x2 -> native
+		switch {
+		case t.Native:
+			t.Native = false
+			t.Px = PxSext
+		case t.Px == PxQuad:
+			t.Native = true
+			g.Msg("Pixels: native (full resolution)")
+			return
+		default:
+			t.Px = (t.Px + 1) % numPx
+		}
+		sx, sy := t.PixelDims()
+		g.Msg(fmt.Sprintf("Pixels: character cells, %s (%d per cell)", pxNames[t.Px], sx*sy))
+		return
 	}
 	t.Px = (t.Px + 1) % numPx
 	sx, sy := t.PixelDims()
