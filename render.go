@@ -28,6 +28,8 @@ type MeshInst struct {
 	Glow     float64 // engine glow 0..1
 	Lit      float64 // sunlight visibility
 	NoLights bool
+	Indoor   bool // lit by interior lights from KeyDir instead of the star
+	KeyDir   Vec3
 }
 
 type Renderer struct {
@@ -67,6 +69,10 @@ type Renderer struct {
 	aSt      []uint8
 	aTm      [][3]uint8
 	inAtmo   float64
+	IMask    []bool // interior pixels that are solid (not window or open space)
+	NoPost   bool   // Render leaves out glare and bloom (drawn after the interior)
+	Indoor   bool   // the camera is inside an interior
+	Skip     *Mesh  // mesh not to draw (the structure the camera is inside)
 }
 
 type sunGlare struct {
@@ -173,6 +179,9 @@ func (r *Renderer) Render() {
 		r.radialBlur(r.QTEffect)
 	}
 	r.drawMeshes()
+	if r.NoPost {
+		return
+	}
 	r.drawGlare()
 	r.bloom()
 }
@@ -1319,6 +1328,13 @@ func (r *Renderer) drawGlare() {
 			continue
 		}
 		x, y, _, front := r.project(v)
+		if r.Indoor {
+			ix, iy := int(x), int(y)
+			if !front || ix < 0 || iy < 0 || ix >= r.W || iy >= r.H || (len(r.IMask) == len(r.FB) && r.IMask[iy*r.W+ix]) {
+				continue
+			}
+			vis *= 0.5
+		}
 		r.SunScreen = append(r.SunScreen, sunGlare{x: x, y: y, ang: ang, inten: inten * vis, col: Blackbody(st.Temp), front: front, dir: dir})
 	}
 	if len(r.SunScreen) == 0 {

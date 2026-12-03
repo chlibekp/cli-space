@@ -112,6 +112,10 @@ func (g *Game) panel(x, y int, lines []string, cols [][3]uint8) {
 }
 
 func (g *Game) drawHUD() {
+	if g.Foot != nil {
+		g.drawFootHUD()
+		return
+	}
 	ov := g.Ov
 	r := g.R
 	s := g.Ship
@@ -163,6 +167,16 @@ func (g *Game) drawHUD() {
 		g.drawLandingHUD(g.Land)
 	}
 	g.drawPanels()
+	if !g.MapOpen && !g.HelpOpen && !g.NavOpen {
+		g.drawDockHUD()
+		if g.Ship.Docked != nil {
+			sd := g.Ship.Docked
+			txt := fmt.Sprintf("DOCKED  %s · gate %s     G undock   Y leave seat", sd.Body.Name, sd.Ports[g.Ship.DockPort].Name)
+			x := g.T.Cols/2 - len([]rune(txt))/2
+			ov.Fill(x-1, g.T.Rows-12, x+len([]rune(txt))+1, g.T.Rows-11, cPanel)
+			ov.Text(x, g.T.Rows-12, txt, cGood)
+		}
+	}
 	g.drawMessages()
 	if g.MouseFlight {
 		ov.Set(g.MX, g.MY, '◎', cTarget)

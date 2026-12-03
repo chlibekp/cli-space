@@ -43,6 +43,10 @@ func main() {
 	pw := flag.Int("pw", 1280, "with -shot -native: image width in pixels")
 	ph := flag.Int("ph", 720, "with -shot -native: image height in pixels")
 	rscale := flag.Float64("rs", 1, "with -shot -native: render scale (2 = half resolution, upscaled)")
+	footYaw := flag.Float64("yaw", 999, "with -shot on foot: view heading in degrees")
+	footPitch := flag.Float64("pitch", 0, "with -shot on foot: view pitch in degrees")
+	footAt := flag.String("at", "", "with -shot on foot: feet position x,y,z in metres (host local)")
+	aboard := flag.String("aboard", "", "with -shot: put the player on foot aboard this fleet ship (name)")
 	simS := flag.Float64("sim", 0, "with -shot: simulate this many seconds of flight first (throttle up, then coast)")
 	flag.Parse()
 
@@ -130,6 +134,21 @@ func main() {
 		if shotHook != nil {
 			shotHook(g)
 		}
+		if *footYaw < 900 && g.Foot != nil {
+			g.Foot.Yaw = *footYaw * deg
+		}
+		if *footAt != "" && g.Foot != nil {
+			var x, y, z float64
+			fmt.Sscanf(*footAt, "%f,%f,%f", &x, &y, &z)
+			g.Foot.Pos = V(x, y, z)
+		}
+		if *footPitch != 0 && g.Foot != nil {
+			g.Foot.Pitch = *footPitch * deg
+		}
+		if *aboard != "" {
+			g.debugBoard(*aboard)
+		}
+		g.bakeAllSync()
 		g.MapOpen = *mapView
 		g.layout()
 		g.U.Update(g.SimT)

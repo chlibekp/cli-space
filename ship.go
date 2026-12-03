@@ -17,6 +17,7 @@ type ShipSpec struct {
 	QSpeed                   float64 // fraction of c
 	QSpool                   float64 // seconds
 	JumpRange                float64 // light years per full tank
+	Layout                   *ShipLayout
 }
 
 var ShipSpecs = []*ShipSpec{
@@ -83,6 +84,16 @@ type Ship struct {
 	refuelling bool
 	LastImpact float64 // m/s at the last touchdown
 	RotCmd     Vec3    // normalised rotation command (for the RCS readout)
+
+	ints      *Interior    // walkable deck (built on demand)
+	Docked    *StationInfo // clamped to a station berth
+	DockPort  int
+	DockX     Xform // ship metres -> station metres while docked
+	DockReq   *Port // berth we are cleared for
+	AutoDock  bool
+	dockSt    *StationInfo
+	dockIdx   int
+	dockPhase int
 }
 
 // Pos returns the system-local position.

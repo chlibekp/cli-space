@@ -103,6 +103,8 @@ type Event struct {
 	MBtn    int
 	MDown   bool
 	MMotion bool
+	Look    bool // relative mouse motion (mouse look), in pixels
+	DX, DY  float64
 }
 
 func (t *Term) StartReader(ch chan<- []byte) {

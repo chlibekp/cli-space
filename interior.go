@@ -192,6 +192,7 @@ type lightmap struct {
 type bvhNode struct {
 	lo, hi      Vec3
 	left, count int32 // count > 0: leaf with idx[left:left+count]
+	axis        int32 // split axis (inner nodes)
 }
 
 func boxCentre(b *IBox) Vec3 { return b.Min.Add(b.Max).Mul(0.5) }
@@ -233,18 +234,65 @@ func (in *Interior) build(s, e int) int32 {
 		in.nodes[ni] = nd
 		return ni
 	}
-	ext := chi.Sub(clo)
-	ax := 0
-	if ext.Y > ext.X {
-		ax = 1
+	// binned surface area heuristic
+	const nb = 12
+	area := func(lo, hi Vec3) float64 {
+		e := hi.Sub(lo)
+		return e.X*e.Y + e.Y*e.Z + e.Z*e.X
 	}
-	if ext.Z > ext.X && ext.Z > ext.Y {
-		ax = 2
+	bestCost, ax, split := math.Inf(1), -1, 0
+	for a := 0; a < 3; a++ {
+		c0, c1 := axisOf(clo, a), axisOf(chi, a)
+		if c1-c0 < 1e-9 {
+			continue
+		}
+		var cnt [nb]int
+		var blo, bhi [nb]Vec3
+		for k := range blo {
+			blo[k] = V(math.Inf(1), math.Inf(1), math.Inf(1))
+			bhi[k] = blo[k].Neg()
+		}
+		for _, k := range in.idx[s:e] {
+			bx := &in.Boxes[k]
+			j := min(nb-1, int((axisOf(boxCentre(bx), a)-c0)/(c1-c0)*nb))
+			cnt[j]++
+			blo[j], bhi[j] = vmin(blo[j], bx.Min), vmax(bhi[j], bx.Max)
+		}
+		for sp := 1; sp < nb; sp++ {
+			ll, lh := V(math.Inf(1), math.Inf(1), math.Inf(1)), V(math.Inf(-1), math.Inf(-1), math.Inf(-1))
+			rl, rh := ll, lh
+			nl, nr := 0, 0
+			for j := 0; j < sp; j++ {
+				if cnt[j] > 0 {
+					ll, lh = vmin(ll, blo[j]), vmax(lh, bhi[j])
+					nl += cnt[j]
+				}
+			}
+			for j := sp; j < nb; j++ {
+				if cnt[j] > 0 {
+					rl, rh = vmin(rl, blo[j]), vmax(rh, bhi[j])
+					nr += cnt[j]
+				}
+			}
+			if nl == 0 || nr == 0 {
+				continue
+			}
+			cost := area(ll, lh)*float64(nl) + area(rl, rh)*float64(nr)
+			if cost < bestCost {
+				bestCost, ax, split = cost, a, sp
+			}
+		}
 	}
-	mid := (axisOf(clo, ax) + axisOf(chi, ax)) / 2
+	if ax < 0 {
+		nd.left, nd.count = int32(s), int32(e-s)
+		in.nodes[ni] = nd
+		return ni
+	}
+	c0, c1 := axisOf(clo, ax), axisOf(chi, ax)
 	i, j := s, e-1
 	for i <= j {
-		if axisOf(boxCentre(&in.Boxes[in.idx[i]]), ax) < mid {
+		k := min(nb-1, int((axisOf(boxCentre(&in.Boxes[in.idx[i]]), ax)-c0)/(c1-c0)*nb))
+		if k < split {
 			i++
 		} else {
 			in.idx[i], in.idx[j] = in.idx[j], in.idx[i]
@@ -257,7 +305,7 @@ func (in *Interior) build(s, e int) int32 {
 	l := in.build(s, i)
 	r := in.build(i, e)
 	_ = l
-	nd.left, nd.count = r, 0 // left child is ni+1, right child stored
+	nd.left, nd.count, nd.axis = r, 0, int32(ax) // left child is ni+1, right child stored
 	in.nodes[ni] = nd
 	return ni
 }
@@ -290,13 +338,32 @@ func vmax(a, b Vec3) Vec3 { return Vec3{math.Max(a.X, b.X), math.Max(a.Y, b.Y), 
 func slab(lo, hi, o, inv Vec3) (float64, float64) {
 	t1 := (lo.X - o.X) * inv.X
 	t2 := (hi.X - o.X) * inv.X
-	tmin, tmax := math.Min(t1, t2), math.Max(t1, t2)
+	if t1 > t2 {
+		t1, t2 = t2, t1
+	}
+	tmin, tmax := t1, t2
 	t1 = (lo.Y - o.Y) * inv.Y
 	t2 = (hi.Y - o.Y) * inv.Y
-	tmin, tmax = math.Max(tmin, math.Min(t1, t2)), math.Min(tmax, math.Max(t1, t2))
+	if t1 > t2 {
+		t1, t2 = t2, t1
+	}
+	if t1 > tmin {
+		tmin = t1
+	}
+	if t2 < tmax {
+		tmax = t2
+	}
 	t1 = (lo.Z - o.Z) * inv.Z
 	t2 = (hi.Z - o.Z) * inv.Z
-	tmin, tmax = math.Max(tmin, math.Min(t1, t2)), math.Min(tmax, math.Max(t1, t2))
+	if t1 > t2 {
+		t1, t2 = t2, t1
+	}
+	if t1 > tmin {
+		tmin = t1
+	}
+	if t2 < tmax {
+		tmax = t2
+	}
 	return tmin, tmax
 }
 
@@ -358,9 +425,14 @@ func (in *Interior) trace(o, d Vec3, tmin, tmax float64, skip int32, shadow bool
 			continue
 		}
 		if nd.count == 0 {
-			// push far child first (rough order by axis direction)
-			stack[sp] = nd.left
-			stack[sp+1] = ni + 1
+			// push the far child first so the near one is visited first
+			if axisOf(d, int(nd.axis)) >= 0 {
+				stack[sp] = nd.left
+				stack[sp+1] = ni + 1
+			} else {
+				stack[sp] = ni + 1
+				stack[sp+1] = nd.left
+			}
 			sp += 2
 			continue
 		}
@@ -519,49 +591,93 @@ func (in *Interior) ZoneAt(p Vec3) string {
 const lmTexel = 0.25 // metres
 
 func (in *Interior) lightAt(p, n Vec3, shadows bool, seed uint32) (Col, [2]int16, [2]float64) {
-	var sum Col
-	top := [2]int16{-1, -1}
-	topV := [2]float64{}
-	for li := range in.Lights {
+	return in.lightAtList(p, n, shadows, seed, nil)
+}
+
+// lightAtList sums the light at p from the lights in list (all lights if nil).
+func (in *Interior) lightAtList(p, n Vec3, shadows bool, seed uint32, list []int32) (Col, [2]int16, [2]float64) {
+	type cand struct {
+		li  int
+		e   float64
+		lum float64
+	}
+	var buf [64]cand
+	cs := buf[:0]
+	cnt := len(in.Lights)
+	if list != nil {
+		cnt = len(list)
+	}
+	for k := 0; k < cnt; k++ {
+		li := k
+		if list != nil {
+			li = int(list[k])
+		}
 		l := &in.Lights[li]
 		v := l.Pos.Sub(p)
 		d2 := v.Len2()
 		if d2 > l.Range*l.Range {
 			continue
 		}
-		d := math.Sqrt(d2)
-		L := v.Mul(1 / d)
-		ndl := n.Dot(L)
+		ndl := n.Dot(v) / math.Sqrt(d2)
 		if ndl <= 0 {
 			continue
 		}
 		w := 1 - d2/(l.Range*l.Range)
 		e := ndl * w * w / (d2 + 0.35)
-		if e < 1e-4 {
+		lum := e * l.Col.Lum()
+		if lum < 2e-3 {
 			continue
 		}
-		vis := 1.0
-		if shadows {
-			// two jittered samples over the emitter for soft shadows
-			hits := 0
-			const ns = 2
-			for k := 0; k < ns; k++ {
-				j := hashDir(seed + uint32(li*7+k*131))
-				q := l.Pos.Add(j.Mul(l.Size))
-				if in.occluded(p, q) {
-					hits++
+		cs = append(cs, cand{li, e, lum})
+	}
+	// shadow-test the strongest few; the rest get their average visibility
+	const maxShadow = 6
+	if len(cs) > maxShadow {
+		for i := 0; i < maxShadow; i++ {
+			m := i
+			for j := i + 1; j < len(cs); j++ {
+				if cs[j].lum > cs[m].lum {
+					m = j
 				}
 			}
-			vis = 1 - float64(hits)/ns
+			cs[i], cs[m] = cs[m], cs[i]
 		}
-		c := l.Col.Mul(e * vis)
-		sum = sum.Add(c)
-		lum := c.Lum()
+	}
+	var sum Col
+	top := [2]int16{-1, -1}
+	topV := [2]float64{}
+	visSum, visN := 0.0, 0
+	for i, c := range cs {
+		l := &in.Lights[c.li]
+		vis := 1.0
+		if shadows {
+			if i < maxShadow {
+				hits := 0
+				ns := 1
+				if c.lum > 0.05 {
+					ns = 2
+				}
+				for k := 0; k < ns; k++ {
+					j := hashDir(seed + uint32(c.li*7+k*131))
+					if in.occluded(p, l.Pos.Add(j.Mul(l.Size))) {
+						hits++
+					}
+				}
+				vis = 1 - float64(hits)/float64(ns)
+				visSum += vis
+				visN++
+			} else if visN > 0 {
+				vis = visSum / float64(visN)
+			}
+		}
+		col := l.Col.Mul(c.e * vis)
+		sum = sum.Add(col)
+		lum := col.Lum()
 		if lum > topV[0] {
 			top[1], topV[1] = top[0], topV[0]
-			top[0], topV[0] = int16(li), lum
+			top[0], topV[0] = int16(c.li), lum
 		} else if lum > topV[1] {
-			top[1], topV[1] = int16(li), lum
+			top[1], topV[1] = int16(c.li), lum
 		}
 	}
 	return sum, top, topV
@@ -587,7 +703,7 @@ func hashDir(s uint32) Vec3 {
 
 // ambientOcclusion casts short rays over the hemisphere around n.
 func (in *Interior) ambientOcclusion(p, n Vec3, seed uint32) float64 {
-	const nr = 8
+	const nr = 6
 	const maxD = 1.6
 	t := V(1, 0, 0)
 	if math.Abs(n.X) > 0.5 {
@@ -658,7 +774,16 @@ func (in *Interior) bakeBox(i int) {
 		tot += lm.nu[f] * lm.nv[f]
 	}
 	lm.pix = make([]Col, tot)
-	var specAcc [64]float64
+	// lights that can reach this box
+	var list []int32
+	for li := range in.Lights {
+		l := &in.Lights[li]
+		q := vmax(b.Min, vmin(b.Max, l.Pos))
+		if q.Sub(l.Pos).Len2() < l.Range*l.Range {
+			list = append(list, int32(li))
+		}
+	}
+	specAcc := make([]float64, len(in.Lights))
 	for f := int8(0); f < 6; f++ {
 		n := faceNormal(f)
 		ax := int(f / 2)
@@ -677,9 +802,9 @@ func (in *Interior) bakeBox(i int) {
 				setAxis(&p, ua, axisOf(b.Min, ua)+fu*axisOf(size, ua))
 				setAxis(&p, va, axisOf(b.Min, va)+fv*axisOf(size, va))
 				seed := uint32(i*7919+int(f)*104729+u*31+v*1009) * 2654435761
-				direct, top, topV := in.lightAt(p, n, true, seed)
+				direct, top, topV := in.lightAtList(p, n, true, seed, list)
 				for k := 0; k < 2; k++ {
-					if top[k] >= 0 && int(top[k]) < len(specAcc) {
+					if top[k] >= 0 {
 						specAcc[top[k]] += topV[k]
 					}
 				}
@@ -694,9 +819,6 @@ func (in *Interior) bakeBox(i int) {
 	b.spec = [2]int16{-1, -1}
 	best := [2]float64{}
 	for li, v := range specAcc {
-		if li >= len(in.Lights) {
-			break
-		}
 		if v > best[0] {
 			b.spec[1], best[1] = b.spec[0], best[0]
 			b.spec[0], best[0] = int16(li), v

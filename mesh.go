@@ -317,6 +317,9 @@ func StationMesh(kind int) *Mesh {
 
 func (r *Renderer) drawMeshes() {
 	for _, mi := range r.Meshes {
+		if mi.M == r.Skip && mi.M != nil {
+			continue
+		}
 		r.drawMesh(mi)
 	}
 }
@@ -356,6 +359,12 @@ func (r *Renderer) drawMesh(mi MeshInst) {
 			phase := 0.5 + 0.5*bl.Dot(psDir.Neg())
 			ps = RGB(0.5, 0.6, 0.8).Mul(math.Min(sa, 1) * b.Albedo * bi * r.Exposure * phase * 0.8)
 		}
+	}
+	if mi.Indoor {
+		sun = RGB(1, 0.96, 0.9).Mul(0.9)
+		L = mi.KeyDir
+		amb = 0.14
+		best = 0
 	}
 	sc := mi.Scale
 	for _, t := range m.Tris {

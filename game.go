@@ -91,6 +91,15 @@ type Game struct {
 	Quit      bool
 	NPCs      []*NPC
 
+	Foot        *Foot // walking around (nil while at the controls)
+	Fleet       []*Ship
+	Stations    map[*Body]*StationInfo
+	runToggle   bool
+	frameDt     float64
+	startDocked bool
+	lookDX      float64
+	lookDY      float64
+
 	Title         bool
 	TitleShip     int
 	TitleLoc      int
@@ -178,6 +187,7 @@ type StartLoc struct {
 }
 
 var StartLocs = []StartLoc{
+	{"Meridian Station, docked", "On foot in the concourse, your fleet at the gates"},
 	{"Meridian Station", "Low Earth orbit, 420 km"},
 	{"Selene Relay", "Polar lunar orbit"},
 	{"Ares Gate", "Low Mars orbit"},
@@ -207,15 +217,19 @@ func (g *Game) Spawn(specIdx, loc int) {
 		s.Q = QLookAt(st.Pos.Sub(p.Pos.Add(s.Rel)), radial)
 		g.Target = st
 	}
-	switch loc {
-	case 0:
+	g.startDocked = loc == 0
+	if loc == 0 {
 		placeNear("Meridian Station", 3.2, 0.5)
+	}
+	switch loc - 1 {
+	case 0:
+		placeNear("Meridian Station", 3.2+s.Spec.Length/1000*4, 0.5)
 	case 1:
-		placeNear("Selene Relay", 2.5, 0.4)
+		placeNear("Selene Relay", 2.5+s.Spec.Length/1000*4, 0.4)
 	case 2:
-		placeNear("Ares Gate", 3, 0.5)
+		placeNear("Ares Gate", 3+s.Spec.Length/1000*4, 0.5)
 	case 3:
-		placeNear("Cassini Deep", 3.5, 0.6)
+		placeNear("Cassini Deep", 3.5+s.Spec.Length/1000*4, 0.6)
 	case 4:
 		e := u.Find("Earth")
 		s.Sys, s.Ref = e.Sys, e
@@ -232,7 +246,7 @@ func (g *Game) Spawn(specIdx, loc int) {
 		g.Target = u.Find("Meridian Station")
 	case 5, 6:
 		name := "Proxima b"
-		if loc == 6 {
+		if loc == 7 {
 			name = "TRAPPIST-1e"
 		}
 		p := u.Find(name)
@@ -251,13 +265,29 @@ func (g *Game) Spawn(specIdx, loc int) {
 	}
 	g.camQ = s.Q
 	g.Snd.landed, g.Snd.qs = s.Landed, s.QS // no touchdown sound on spawn
+	g.Foot = nil
+	g.setupFleet(s)
+	if g.startDocked && s.Docked != nil {
+		// on foot in the concourse, by the gate where the chosen ship waits
+		si := s.Docked
+		p := si.Ports[s.DockPort]
+		in := si.Int
+		f := &Foot{Host: in, St: si, look: -1}
+		x := p.Base - p.Out.X*3.5
+		f.Pos = V(x, p.Pos.Y, p.Pos.Z-1.1)
+		f.Yaw = math.Copysign(math.Pi/2, p.Out.X)
+		g.Foot = f
+		g.Cam = CamCockpit
+		g.Msg(fmt.Sprintf("Welcome to %s. Your %s waits at gate %s. Press H for help.", si.Body.Name, s.Spec.Name, p.Name))
+		return
+	}
 	g.Msg(fmt.Sprintf("%s ready. Press H for help.", s.Spec.Name))
 }
 
 // ---------------------------------------------------------------------------
 // Input handling
 
-var flightKeys = map[string]bool{"w": true, "s": true, "a": true, "d": true, "r": true, "f": true, "q": true, "e": true,
+var flightKeys = map[string]bool{"shift": true, "w": true, "s": true, "a": true, "d": true, "r": true, "f": true, "q": true, "e": true,
 	"x": true, "up": true, "down": true, "left": true, "right": true, "i": true, "k": true, "j": true, "l": true, "space": true}
 
 func (g *Game) held_(k string) bool { return g.held[k] > g.now }
@@ -265,6 +295,13 @@ func (g *Game) held_(k string) bool { return g.held[k] > g.now }
 func (g *Game) HandleEvent(ev Event) {
 	if ev.Key == "kitty-ok" {
 		g.kitty = true
+		return
+	}
+	if ev.Look {
+		if g.Foot != nil {
+			g.Foot.Yaw += ev.DX * 0.0024
+			g.Foot.Pitch = clamp(g.Foot.Pitch-ev.DY*0.0024, -1.45, 1.45)
+		}
 		return
 	}
 	if ev.Mouse {
@@ -303,6 +340,10 @@ func (g *Game) HandleEvent(ev Event) {
 	if g.Con.Open && g.consoleKey(ev) {
 		return
 	}
+	if g.Foot != nil && !ev.Repeat && !g.HelpOpen && !g.MapOpen && !g.Con.Open && g.Foot.Menu != 0 {
+		g.fleetKey(k)
+		return
+	}
 	if flightKeys[lk] && !(g.MapOpen && (lk == "up" || lk == "down")) {
 		if ev.Kitty {
 			g.held[lk] = math.Inf(1)
@@ -318,6 +359,9 @@ func (g *Game) HandleEvent(ev Event) {
 		return
 	}
 	g.quitArmedCheck(k)
+	if g.Foot != nil && g.footKeyDown(ev) {
+		return
+	}
 	switch k {
 	case "esc":
 		if g.HelpOpen || g.MapOpen {
@@ -352,6 +396,9 @@ func (g *Game) HandleEvent(ev Event) {
 		g.HelpOpen = !g.HelpOpen
 		g.MapOpen = false
 	case "c", "C":
+		if g.Foot != nil {
+			return
+		}
 		g.Cam = (g.Cam + 1) % numCams
 		g.Msg("Camera: " + camNames[g.Cam])
 	case "v", "V":
@@ -368,7 +415,13 @@ func (g *Game) HandleEvent(ev Event) {
 		} else {
 			g.Msg("Flight assist: DECOUPLED (Newtonian)")
 		}
-	case "g", "G", "f3":
+	case "g", "G":
+		g.RequestDock()
+	case "f3":
+		if g.T.Native {
+			g.Msg("Render modes apply to character cells: press / first")
+			return
+		}
 		g.T.Mode = (g.T.Mode + 1) % numModes
 		g.Msg("Render mode: " + modeNames[g.T.Mode])
 	case "/", "f6":
@@ -418,6 +471,8 @@ func (g *Game) HandleEvent(ev Event) {
 	case "y", "Y":
 		if g.MapOpen {
 			g.MapCenter = (g.MapCenter + 1) % 3
+		} else if g.Foot == nil {
+			g.LeaveSeat()
 		}
 	}
 	if g.MapOpen {
@@ -727,11 +782,29 @@ func (g *Game) Update(dt float64) {
 	}
 	g.SimT += simDt
 	g.U.Update(g.SimT)
+	g.frameDt = dt
 	in := g.input()
-	if g.Paused {
+	if g.Paused || g.Foot != nil {
 		in = Input{}
 	}
-	s.Update(g, in, dt, simDt)
+	if g.Foot != nil {
+		g.updateFoot(dt)
+	} else if s.Docked != nil || (s.ints != nil && len(s.ints.Doors) > 0) {
+		// doors of the ship you are sitting in still close behind you
+		in2 := s.Interior()
+		g.doorsFor(in2, V(1e5, 1e5, 1e5), dt)
+	}
+	switch {
+	case s.Docked != nil:
+		g.updateDocked(s)
+	case s.AutoDock:
+		g.updateDocking(s, in, dt)
+		s.updateSystems(g, dt, simDt)
+	default:
+		s.Update(g, in, dt, simDt)
+		g.updateDocking(s, in, dt)
+	}
+	g.updateFleet(dt, simDt)
 }
 
 // camera returns the camera position (system-local) and orientation.
@@ -765,6 +838,22 @@ func (g *Game) camera(dt float64) (Vec3, Quat) {
 func (g *Game) RenderFrame(dt float64) {
 	r := g.R
 	s := g.Ship
+	if g.Foot != nil && !g.Con.Open && !g.MapOpen {
+		g.renderFoot(dt)
+		return
+	}
+	if g.Cam == CamCockpit && s.Spec.Layout != nil && !g.Con.Open && !g.MapOpen {
+		// the real cockpit or bridge around you
+		in := s.Interior()
+		lq := QAxisAngle(V(0, 0, 1), -in.Pilot.Yaw)
+		g.camQ = s.Q
+		var skip *Mesh = s.Mesh
+		g.renderIndoor(in, s.Pos(), s.Q, in.Pilot.Eye, lq, skip, s)
+		if s.Heat > 0.03 {
+			g.reentryGlow(s.Heat)
+		}
+		return
+	}
 	pos, q := g.camera(dt)
 	r.Sys = s.Sys
 	r.CamPos = pos
@@ -793,16 +882,16 @@ func (g *Game) RenderFrame(dt float64) {
 		lightsOff := s.Subs.Cons[PLights].Ratio() < 0.5
 		r.Meshes = append(r.Meshes, MeshInst{M: s.Mesh, Pos: s.Pos().Sub(pos), Q: s.Q, Scale: 0.001, Glow: glow, Lit: lit, NoLights: lightsOff})
 	}
-	for _, n := range g.NPCs {
-		if n.Anchor.Sys != s.Sys {
+	g.addNPCMeshes(pos)
+	for _, fs := range g.Fleet {
+		if fs == s || fs.Sys != s.Sys || fs.Ref == nil {
 			continue
 		}
-		p, nq := n.state(g.SimT)
-		v := p.Sub(pos)
-		if v.Len() > 200 {
+		v := fs.Pos().Sub(pos)
+		if v.Len() > 300 {
 			continue
 		}
-		r.Meshes = append(r.Meshes, MeshInst{M: n.Mesh, Pos: v, Q: nq, Scale: 0.001, Glow: 0.5, Lit: 1})
+		r.Meshes = append(r.Meshes, MeshInst{M: fs.Mesh, Pos: v, Q: fs.Q, Scale: 0.001, Lit: r.sunVisibility(fs.Pos())})
 	}
 	// quantum effect
 	r.QTEffect = 0
