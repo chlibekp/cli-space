@@ -250,6 +250,15 @@ func streetW(k int) float64 {
 	return 16
 }
 
+// streetLum: how brightly a street is lit at night. Arterials are brighter
+// and whiter; some side streets are dim, which breaks up the grid.
+func streetLum(k int) float64 {
+	if k%5 == 0 {
+		return 1.3
+	}
+	return 0.35 + 0.75*hashf(hash3(k, 77, 5))
+}
+
 func makeBlock(i, j int, u, X, Y float64, river bool) gBlk {
 	h := hash3(i, j, 91)
 	b := gBlk{u: float32(u), seed: h, tower: -1}
@@ -300,9 +309,9 @@ func makeBlock(i, j int, u, X, Y float64, river bool) gBlk {
 			b.h = 7
 		}
 	}
-	b.maxH = b.h * 1.3
+	b.maxH = b.h*1.3 + 6 // pitched roofs, plant rooms, tanks
 	if b.tower >= 0 {
-		b.maxH = float32(math.Max(float64(b.maxH), float64(b.th)))
+		b.maxH = float32(math.Max(float64(b.maxH), float64(b.th)+60))
 	}
 	switch b.kind {
 	case luSuburb, luPark:
@@ -384,6 +393,9 @@ type gHit struct {
 	h              float64
 	seed           uint32
 	glass          bool
+	z1             float64
+	ln             Vec3 // local normal (pattern X, Y, up)
+	pkind, tile    uint8
 	cx, cy, cz, rr float64
 	blk            *gBlk
 	bi, bj         int
@@ -528,19 +540,28 @@ func (gc *groundCtx) hitBlock(i, j int, bk *gBlk, ry *gRay, oh, tmax float64, an
 				if bk.river && riverVal((x0+x1)/2, (y0+y1)/2) < 0.002 {
 					continue
 				}
-				t, f, ok := ry.box(oh, x0, y0, x1, y1, ht)
-				if !ok || t >= best {
-					continue
+				var ps gParts
+				lotParts(bk.kind, x0, y0, x1, y1, ht, ls, int(bk.tower) == idx, &ps)
+				for k := 0; k < ps.n; k++ {
+					p := &ps.p[k]
+					if ry.vh >= 0 && oh > p.top() {
+						continue
+					}
+					t, f, ln, ok := ry.hitPart(oh, p)
+					if !ok || t >= best || t < 0 {
+						continue
+					}
+					if any {
+						h.occl = 1
+						return true
+					}
+					best, found = t, true
+					h.t, h.kind, h.face, h.ln = t, 1, f, ln
+					h.x0, h.y0, h.x1, h.y1, h.h, h.z1 = p.x0, p.y0, p.x1, p.y1, ht, p.z1
+					h.pkind, h.tile = p.kind, p.tile
+					h.seed = ls ^ bk.seed
+					h.glass = bk.glass && (bk.kind == luDense || int(bk.tower) == idx) && p.kind != pRoofUnit
 				}
-				if any {
-					h.occl = 1
-					return true
-				}
-				best, found = t, true
-				h.t, h.kind, h.face = t, 1, f
-				h.x0, h.y0, h.x1, h.y1, h.h = x0, y0, x1, y1, ht
-				h.seed = ls ^ bk.seed
-				h.glass = bk.glass && (bk.kind == luDense || int(bk.tower) == idx)
 			}
 		}
 	}
@@ -689,7 +710,7 @@ func (gc *groundCtx) trace(d Vec3, tg float64, h *gHit) bool {
 	ry.ox, ry.oy, ry.oh = gc.X0, gc.Y0, gc.hc
 	ry.set(gc.cr*gc.sx*de-gc.sr*dn, gc.sr*gc.sx*de+gc.cr*dn, du)
 	ry.kap = (1 - du*du) / (2 * gEarthR)
-	top := 300.0
+	top := 420.0
 	t0 := 0.0
 	if gc.hc > top {
 		if du >= 0 {
@@ -727,7 +748,7 @@ func (gc *groundCtx) sunOcclusion(X, Y, H float64) float64 {
 	var ry gRay
 	ry.ox, ry.oy, ry.oh = X, Y, H+0.05
 	ry.set(gc.lX, gc.lY, gc.lH)
-	tmax := math.Min(600, (300-H)/gc.lH)
+	tmax := math.Min(600, (420-H)/gc.lH)
 	var h gHit
 	if gc.march(&ry, 0.06, tmax, true, &h) {
 		return h.occl
@@ -807,6 +828,11 @@ func (gc *groundCtx) surf(X, Y, fpm, night float64, bk *gBlk, i, j int, base Col
 // with the real pixel footprint.
 func (gc *groundCtx) surfLOD(X, Y, fpm, night float64, bk *gBlk, i, j int, base Col, avgLook bool) (s gSurf) {
 	lx, ly := X-float64(i)*gB, Y-float64(j)*gB
+	// at grazing angles a pixel covers a long strip of ground: filter by its
+	// long axis (flat ground: distance = fpm/pixAng, 1/cos = distance/hc)
+	if gc.pixAng > 0 && gc.hc > 1 {
+		fpm *= clamp(fpm/(gc.pixAng*gc.hc), 1, 12)
+	}
 	detail := smoothstep(60, 12, fpm)
 	if bk.kind >= luPark && (fpm > 14 || avgLook) {
 		// blocks smaller than a few pixels: use the block's average look
@@ -815,7 +841,7 @@ func (gc *groundCtx) surfLOD(X, Y, fpm, night float64, bk *gBlk, i, j int, base 
 			fl = 1
 		}
 		// streets as box-filtered lines so the grid stays visible from altitude
-		cov := 0.0
+		cov, lum := 0.0, 0.0
 		{
 			dx, hx := lx, streetW(i)/2
 			if gB-lx < dx {
@@ -828,29 +854,46 @@ func (gc *groundCtx) surfLOD(X, Y, fpm, night float64, bk *gBlk, i, j int, base 
 			// at grazing angles the footprint is stretched along the view
 			// direction (flat ground: distance = fpm/pixAng, cos = hc/distance)
 			fa := fpm
-			if gc.pixAng > 0 && gc.hc > 1 {
-				fa = fpm * clamp(fpm/(gc.pixAng*gc.hc), 1, 40)
-			}
 			fw := math.Min(fa, gB*0.8)
 			lc := func(d, hw float64) float64 {
 				return clamp((math.Min(d+fw/2, hw)-math.Max(d-fw/2, -hw))/fw, 0, 1)
 			}
-			cov = math.Max(lc(dx, hx), lc(dy, hy))
+			li, lj := i, j
+			if gB-lx < lx {
+				li = i + 1
+			}
+			if gB-ly < ly {
+				lj = j + 1
+			}
+			cx, cy := lc(dx, hx), lc(dy, hy)
+			cov = math.Max(cx, cy)
+			lum = math.Max(cx*streetLum(li), cy*streetLum(lj))
 			// once a pixel spans whole blocks, use the mean street coverage
-			if k := smoothstep(gB*0.4, gB*1.5, fa); k > 0 {
+			if k := smoothstep(gB*0.25, gB*1.2, fa); k > 0 {
 				mx, my := (streetW(i)+streetW(i+1))/(2*gB), (streetW(j)+streetW(j+1))/(2*gB)
-				cov = mix(cov, 1-(1-mx)*(1-my), k)
+				mc := 1 - (1-mx)*(1-my)
+				ml := (mx*(streetLum(i)+streetLum(i+1)) + my*(streetLum(j)+streetLum(j+1))) / 2
+				cov = mix(cov, mc, k)
+				lum = mix(lum, ml, k)
 			}
 		}
 		avg := blockAvg(bk).Lerp(RGB(0.075, 0.075, 0.08), cov)
 		// the average street lighting is about half the lamp-centre level;
 		// districts differ, which reads as a carpet of lights from altitude
-		avgPool := cov * 0.45 * (0.6 + 0.8*hashf(bk.seed>>11))
+		avgPool := lum * 0.45 * (0.75 + 0.5*hashf(bk.seed>>11))
 		var avgEmit Col
 		if night > 0 {
-			avgEmit = gc.lampCol.Mul(avgPool * night * 0.5)
+			// lit asphalt plus the lamp heads themselves, averaged
+			avgEmit = gc.lampCol.Mul(avgPool * night * 0.09)
 			if bk.kind >= luSuburb {
-				avgEmit = avgEmit.Add(RGB(1, 0.75, 0.5).Mul(0.025 * night * float64(bk.u)))
+				// lit windows, yards and signs between the streets
+				g := []float64{luSuburb: 0.012, luMid: 0.02, luDense: 0.03}
+				var w float64
+				if int(bk.kind) < len(g) {
+					w = g[bk.kind]
+				}
+				w *= (0.5 + float64(bk.u)) * (0.6 + 0.8*hashf(bk.seed>>17)) * (1 - cov)
+				avgEmit = avgEmit.Add(RGB(1, 0.78, 0.52).Mul(w * night))
 			}
 		}
 		if fl >= 1 {
@@ -881,7 +924,7 @@ func (gc *groundCtx) surfLOD(X, Y, fpm, night float64, bk *gBlk, i, j int, base 
 		if edge < 3 && bk.kind != luPark {
 			// pavement, lit by the street lamps
 			s.alb = RGB(0.27, 0.26, 0.25)
-			s.pool = gc.lampPool(X, Y, lx, ly, i, j) * 0.8
+			s.pool = gc.lampPool(X, Y, lx, ly, fpm, i, j) * 0.45
 			break
 		}
 		switch bk.kind {
@@ -930,27 +973,32 @@ func (gc *groundCtx) surfLOD(X, Y, fpm, night float64, bk *gBlk, i, j int, base 
 		s.spec = 0
 	}
 	if night > 0 && s.pool > 0 {
-		s.emit = s.emit.Add(gc.lampCol.Mul(s.pool * night * 0.55))
+		// lamps light the surface: brightness follows its albedo
+		s.emit = s.emit.Add(s.alb.MulC(gc.lampCol).Mul(s.pool * night * 1.7))
 	}
 	return s
 }
 
 // lampPool: light from street lamps along the four streets of a block.
-func (gc *groundCtx) lampPool(X, Y, lx, ly float64, i, j int) float64 {
+func (gc *groundCtx) lampPool(X, Y, lx, ly, fpm float64, i, j int) float64 {
 	const sp = 34.0
 	p := 0.0
-	try := func(across, along float64) {
+	mk := smoothstep(3, 10, fpm)
+	try := func(across, along float64, line int) {
 		a := math.Mod(along, sp)
 		if a < 0 {
 			a += sp
 		}
 		d := math.Min(a, sp-a)
-		p = math.Max(p, math.Exp(-(across*across+d*d)/70))
+		g := math.Exp(-across * across / 70)
+		// pools under a few pixels: their mean along the street
+		v := g * mix(math.Exp(-d*d/70), math.Sqrt(70*math.Pi)/sp, mk)
+		p = math.Max(p, v*streetLum(line))
 	}
-	try(lx-streetW(i)/2, Y)
-	try(gB-streetW(i+1)/2-lx, Y+11)
-	try(ly-streetW(j)/2, X+5)
-	try(gB-streetW(j+1)/2-ly, X+19)
+	try(lx-streetW(i)/2, Y, i)
+	try(gB-streetW(i+1)/2-lx, Y+11, i+1)
+	try(ly-streetW(j)/2, X+5, j)
+	try(gB-streetW(j+1)/2-ly, X+19, j+1)
 	return p
 }
 
@@ -991,7 +1039,6 @@ func (gc *groundCtx) street(X, Y, lx, ly, fpm, night float64, i, j int, inX, inY
 		}
 	}
 	// street lamps
-	s.pool = math.Exp(-math.Pow(math.Abs(a)-hw+0.5, 2)/90) * 0.6
 	{
 		const sp = 34.0
 		m := math.Mod(along+float64(line)*7, sp)
@@ -1000,7 +1047,17 @@ func (gc *groundCtx) street(X, Y, lx, ly, fpm, night float64, i, j int, inX, inY
 		}
 		d := math.Min(m, sp-m)
 		da := math.Abs(a) - hw + 0.5
-		s.pool = math.Max(s.pool*0.4, math.Exp(-(da*da+d*d)/80))
+		pool := math.Exp(-(da*da + d*d) / 80)
+		// once pools are under a few pixels, use their mean along the street
+		mean := math.Exp(-da*da/80) * math.Sqrt(80*math.Pi) / sp
+		sl := streetLum(line)
+		s.pool = mix(pool, mean, smoothstep(3, 10, fpm)) * sl
+		// the lamp heads: small bright dots, area filtered by the footprint
+		if night > 0 {
+			w := math.Max(0.7, fpm)
+			k := (0.7 * 0.7) / (w * w) * math.Exp(-(da*da+d*d)/(w*w))
+			s.emit = s.emit.Add(gc.lampCol.Mul(k * 5 * night * sl))
+		}
 	}
 	// traffic
 	if !inter {
@@ -1047,7 +1104,7 @@ func (gc *groundCtx) street(X, Y, lx, ly, fpm, night float64, i, j int, inX, inY
 		}
 		if night > 0.2 && fpm > 1 && bk.kind >= luSuburb {
 			// unresolved traffic: a faint flow of head and tail lights
-			s.emit = s.emit.Add(RGB(1, 0.7, 0.5).Mul(0.12 * night * dens * smoothstep(1, 4, fpm) * smoothstep(0.6, 0.1, math.Abs(a)/hw)))
+			s.emit = s.emit.Add(RGB(1, 0.7, 0.5).Mul(0.06 * night * dens * smoothstep(1, 4, fpm) * smoothstep(0.6, 0.1, math.Abs(a)/hw)))
 		}
 	}
 	return s
@@ -1115,77 +1172,7 @@ func (r *Renderer) shadeNear(gc *groundCtx, d Vec3, h *gHit) Col {
 	glass := false
 	switch h.kind {
 	case 1:
-		seed := h.seed
-		roof := roofCols[seed%uint32(len(roofCols))]
-		wall := wallCols[(seed>>5)%uint32(len(wallCols))]
-		switch h.face {
-		case 2:
-			n = gc.U
-			alb = roof.Lerp(RGB(0.2, 0.19, 0.185), smoothstep(5, 20, fpm)*0.8)
-			if h.h > 30 && fpm < 3 {
-				// roof plant
-				u := h.X - h.x0
-				v := h.Y - h.y0
-				if math.Mod(u, 9) < 3 && math.Mod(v, 11) < 4 {
-					alb = RGB(0.35, 0.35, 0.36)
-				}
-			}
-		default:
-			var along float64
-			if h.face == 0 {
-				n = nX
-				if d.Dot(n) > 0 {
-					n = n.Neg()
-				}
-				along = h.Y - h.y0
-			} else {
-				n = nY
-				if d.Dot(n) > 0 {
-					n = n.Neg()
-				}
-				along = h.X - h.x0
-			}
-			ao = 0.55 + 0.45*smoothstep(0, 6, h.H)
-			alb = wall.Lerp(RGB(0.36, 0.33, 0.3), smoothstep(5, 20, fpm)*0.7)
-			fh := 3.3
-			if h.glass {
-				fh = 3.8
-				alb = RGB(0.1, 0.14, 0.17)
-				glass = true
-				spec = 0.8
-			}
-			fl := math.Floor(h.H / fh)
-			col := math.Floor(along / 3)
-			win := 0.0
-			if h.H > 1.5 {
-				fu := along/3 - col
-				fv := h.H/fh - fl
-				win = smoothstep(0.12, 0.2, fu) * smoothstep(0.88, 0.8, fu) * smoothstep(0.25, 0.35, fv) * smoothstep(0.92, 0.84, fv)
-				if h.glass {
-					win = 0.85
-				}
-				lod := smoothstep(2.5, 0.8, fpm)
-				win = win*lod + 0.4*(1-lod)
-				if !h.glass {
-					alb = alb.Lerp(RGB(0.04, 0.05, 0.07), win)
-					spec = 0.35 * win
-				}
-				if night > 0.05 {
-					wh := hash3(int(col)+int(seed&1023), int(fl), int(seed>>10))
-					p := 0.22 + 0.3*float64(h.blk.u)
-					lit := 0.0
-					if hashf(wh) < p {
-						lit = 1
-					}
-					lit = lit*lod + p*0.35*(1-lod)
-					wc := RGB(1, 0.78, 0.5)
-					if hashf(wh>>7) < 0.3 {
-						wc = RGB(0.75, 0.85, 1)
-					}
-					emit = wc.Mul(lit * win * night * (0.25 + 0.75*lod))
-				}
-			}
-		}
+		alb, emit, spec, n, glass, ao = gc.shadeBuilding(h, d, fpm, night, nX, nY)
 	case 2:
 		cn := V(h.X-h.cx, h.Y-h.cy, h.H-h.cz).Mul(1 / h.rr)
 		bump := V(Noise3(h.X*0.9, h.Y*0.9, h.H*0.9), Noise3(h.X*0.9+5, h.Y*0.9, h.H*0.9), Noise3(h.X*0.9, h.Y*0.9+7, h.H*0.9)).Mul(0.45)
@@ -1236,7 +1223,7 @@ func (r *Renderer) shadeNear(gc *groundCtx, d Vec3, h *gHit) Col {
 		skyRef := gc.skyC.Mul(2.2 * smoothstep(-0.1, 0.4, ru))
 		if glass {
 			// curtain walls mirror the bright sky near the horizon and the city below
-			skyRef = gc.skyC.Mul(3.2 * (0.5 + 0.5*smoothstep(-0.3, 0.2, ru)))
+			skyRef = gc.skyC.Mul(1.7 * (0.45 + 0.55*smoothstep(-0.3, 0.2, ru)))
 		}
 		col = col.Add(skyRef.Mul(spec * (0.25 + fres)))
 		hs := math.Pow(math.Max(0, refl.Dot(L)), 300)
