@@ -305,7 +305,7 @@ func (a *winApp) setupCells(in winInput) {
 		g := a.g
 		if g.RScale == 0 {
 			// start near 0.35 megapixels; balanceQuality adjusts from there
-			g.RScale = clamp(math.Sqrt(float64(in.sw*in.sh)/350000), 1, 4)
+			g.RScale = clamp(math.Sqrt(float64(in.sw*in.sh)/350000), 1, maxRScale)
 		}
 		t.PW = max(int(float64(in.sw)/g.RScale), 32)
 		t.PH = max(int(float64(in.sh)/g.RScale), 32)
