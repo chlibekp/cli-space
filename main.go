@@ -44,6 +44,8 @@ func main() {
 	ph := flag.Int("ph", 720, "with -shot -native: image height in pixels")
 	rscale := flag.Float64("rs", 1, "with -shot -native: render scale (2 = half resolution, upscaled; 0.5 = 2x supersampled)")
 	footYaw := flag.Float64("yaw", 999, "with -shot on foot: view heading in degrees")
+	hdg := flag.Float64("hdg", 999, "with -near: ship heading in degrees from north (and -tilt)")
+	tilt := flag.Float64("tilt", 15, "with -hdg: degrees the nose points below the horizon")
 	footPitch := flag.Float64("pitch", 0, "with -shot on foot: view pitch in degrees")
 	footAt := flag.String("at", "", "with -shot on foot: feet position x,y,z in metres (host local)")
 	aboard := flag.String("aboard", "", "with -shot: put the player on foot aboard this fleet ship (name)")
@@ -97,6 +99,10 @@ func main() {
 			g.Spawn(si, clampI(*start-1, 0, len(StartLocs)-1))
 			if *near != "" {
 				g.placeNear(*near, *alt, *look, *lat, *lon)
+				if *hdg < 900 {
+					g.Ship.Q = g.Ship.heading(g.Ship.Ref, *hdg, *tilt)
+					g.camQ = g.Ship.Q
+				}
 			}
 			if *target != "" {
 				if b := u.Find(*target); b != nil {
@@ -130,6 +136,7 @@ func main() {
 	}
 
 	if *shot != "" {
+		osmSync = true
 		g.T = &Term{Cols: *sw, Rows: *sh, Mode: pickMode(), Px: px}
 		if *native {
 			g.T.Native = true
@@ -357,6 +364,9 @@ func (g *Game) placeNear(name string, alt float64, look string, lat, lon float64
 		if b.Kind == KCity {
 			s.Rel = dir.Mul(b.Pos.Sub(ref.Pos).Len() + alt)
 		}
+		if b.Kind != KCity && lat < 999 && ref.Surf != 0 {
+			s.Rel = dir.Mul(ref.SurfaceRadius(dir) + alt)
+		}
 		s.Frame = s.defaultFrame()
 		s.RelVel = s.Frame
 	}
@@ -383,7 +393,7 @@ func (g *Game) placeNear(name string, alt float64, look string, lat, lon float64
 		}
 	}
 	s.Q = QLookAt(to, upHint)
-	if b.Kind == KCity && look == "" {
+	if (b.Kind == KCity || lat < 999 && alt < 30) && look == "" {
 		s.Q = s.levelOff(ref, 15)
 	}
 	g.camQ = s.Q

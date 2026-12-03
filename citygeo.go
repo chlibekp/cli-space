@@ -11,7 +11,7 @@ import "math"
 // to ten planes), so shadows and reflections see the same shapes.
 
 const (
-	pBox uint8 = iota
+	pBox      uint8 = iota
 	pGableX         // ridge along X
 	pGableY         // ridge along Y
 	pChamfer        // box with 45° cut corners

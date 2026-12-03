@@ -815,6 +815,15 @@ func segDist(a, b, c Vec3) float64 {
 
 // levelOff returns an orientation level with body b's horizon, facing north and
 // pitched down by pitch degrees.
+// heading points the ship at a compass heading, pitch degrees nose down.
+func (s *Ship) heading(b *Body, hdg, pitch float64) Quat {
+	up := s.Pos().Sub(b.Pos).Norm()
+	north := b.AZ.Sub(up.Mul(b.AZ.Dot(up))).Norm()
+	east := north.Cross(up)
+	dir := north.Mul(math.Cos(hdg * deg)).Add(east.Mul(math.Sin(hdg * deg)))
+	return QLookAt(dir.Mul(math.Cos(pitch*deg)).Sub(up.Mul(math.Sin(pitch*deg))), up)
+}
+
 func (s *Ship) levelOff(b *Body, pitch float64) Quat {
 	up := s.Pos().Sub(b.Pos).Norm()
 	north := b.AZ.Sub(up.Mul(b.AZ.Dot(up)))

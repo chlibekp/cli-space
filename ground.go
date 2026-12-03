@@ -43,6 +43,7 @@ type gBlk struct {
 	h, th  float32 // typical height, tower height (m)
 	maxH   float32
 	u      float32
+	osm    bool // inside a mapped real city
 	seed   uint32
 }
 
@@ -89,7 +90,9 @@ type groundCtx struct {
 
 	ci0, cj0, cn int
 	blk          []gBlk
-	cacheKey     [3]float64
+	cacheKey     [4]float64
+	osm          *osmCity
+	topH         float64
 }
 
 // curGround is the near-ground context of the current frame (nil when far).
@@ -121,6 +124,7 @@ func (r *Renderer) setupGround(bc *bodyCtx) {
 	gc.t = r.T
 	gc.exposure = r.Exposure
 	gc.pixAng = r.pixAng
+	osmPixAng = r.pixAng
 	up := camW.Norm()
 	gc.G = up.Mul(b.SurfaceRadius(camW))
 	gc.hc = alt * 1000
@@ -147,6 +151,15 @@ func (r *Renderer) setupGround(bc *bodyCtx) {
 	gc.rot = gc.zoneRot(gc.camLat, gc.camLon)
 	gc.cr, gc.sr = math.Cos(gc.rot), math.Sin(gc.rot)
 	gc.X0, gc.Y0 = gc.xy(gc.camLat, gc.camLon, gc.ref, gc.rot)
+	gc.osm = nil
+	gc.topH = 420
+	if !dbgFlags["noosm"] {
+		if c := nearOSMCity(gc.camLat, gc.camLon, math.Max(20000, gc.hc*8)); c != nil {
+			c.setFrame(gc.rot, gc.ref)
+			gc.osm = c
+			gc.topH = math.Max(420, c.maxH+5)
+		}
+	}
 
 	// light at the ground
 	gc.L = bc.L
@@ -179,6 +192,9 @@ func (r *Renderer) setupGround(bc *bodyCtx) {
 		gc.lampCol = RGB(1.0, 0.62, 0.28) // sodium
 	} else {
 		gc.lampCol = RGB(0.95, 0.9, 0.8) // LED
+	}
+	if gc.osm != nil {
+		gc.lampCol = gc.osm.st.lamp
 	}
 
 	// the player's ship: shadow and landing lamp
@@ -329,7 +345,11 @@ func (gc *groundCtx) buildCache() {
 	ci := int(math.Floor(gc.X0 / gB))
 	cj := int(math.Floor(gc.Y0 / gB))
 	n := int(gc.maxT/gB) + 3
-	key := [3]float64{gc.rot, gc.ref, float64(n)}
+	ok := 0.0
+	if gc.osm != nil {
+		ok = float64(len(gc.osm.bld))
+	}
+	key := [4]float64{gc.rot, gc.ref, float64(n), ok}
 	if gc.blk != nil && key == gc.cacheKey && absI(ci-gc.ci0) < n/3 && absI(cj-gc.cj0) < n/3 && gc.cn >= n {
 		return
 	}
@@ -361,6 +381,13 @@ func (gc *groundCtx) buildCache() {
 				u = 0
 			}
 			gc.blk[jj*size+ii] = makeBlock(i, j, u, X, Y, true)
+			if c := gc.osm; c != nil {
+				ex, ey := c.fwd(X, Y)
+				if m := math.Max(c.half, c.ringHalf) + gB*0.75; math.Abs(ex) < m && math.Abs(ey) < m {
+					b := &gc.blk[jj*size+ii]
+					b.osm, b.maxH, b.nx = true, 0, 0
+				}
+			}
 		}
 	}
 }
@@ -401,6 +428,9 @@ type gHit struct {
 	bi, bj         int
 	X, Y, H        float64
 	occl           float64
+	ob             *oBld
+	oring, oedge   int
+	os             float64
 }
 
 func inv(v float64) float64 {
@@ -710,7 +740,7 @@ func (gc *groundCtx) trace(d Vec3, tg float64, h *gHit) bool {
 	ry.ox, ry.oy, ry.oh = gc.X0, gc.Y0, gc.hc
 	ry.set(gc.cr*gc.sx*de-gc.sr*dn, gc.sr*gc.sx*de+gc.cr*dn, du)
 	ry.kap = (1 - du*du) / (2 * gEarthR)
-	top := 420.0
+	top := gc.topH
 	t0 := 0.0
 	if gc.hc > top {
 		if du >= 0 {
@@ -722,7 +752,23 @@ func (gc *groundCtx) trace(d Vec3, tg float64, h *gHit) bool {
 	if du > 0 {
 		t1 = math.Min(t1, (top-gc.hc)/du)
 	}
-	if t0 < t1 && gc.march(&ry, t0, t1, false, h) {
+	hitP := t0 < t1 && gc.march(&ry, t0, t1, false, h)
+	if c := gc.osm; c != nil && t0 < t1 {
+		var ho gHit
+		te := t1
+		if hitP {
+			te = h.t
+		}
+		if c.trace(&ry, t0, te, false, &ho) {
+			*h = ho
+			hitP = true
+			X := ry.ox + ry.vx*h.t
+			Y := ry.oy + ry.vy*h.t
+			i, j := int(math.Floor(X/gB)), int(math.Floor(Y/gB))
+			h.blk, h.bi, h.bj = gc.block(i, j), i, j
+		}
+	}
+	if hitP {
 		h.X = ry.ox + ry.vx*h.t
 		h.Y = ry.oy + ry.vy*h.t
 		h.H = gc.hc + ry.vh*h.t + ry.kap*h.t*h.t
@@ -748,10 +794,13 @@ func (gc *groundCtx) sunOcclusion(X, Y, H float64) float64 {
 	var ry gRay
 	ry.ox, ry.oy, ry.oh = X, Y, H+0.05
 	ry.set(gc.lX, gc.lY, gc.lH)
-	tmax := math.Min(600, (420-H)/gc.lH)
+	tmax := math.Min(900, (gc.topH-H)/gc.lH)
 	var h gHit
 	if gc.march(&ry, 0.06, tmax, true, &h) {
 		return h.occl
+	}
+	if gc.osm != nil {
+		gc.osm.trace(&ry, 0.06, tmax, true, &h)
 	}
 	return h.occl
 }
@@ -827,6 +876,22 @@ func (gc *groundCtx) surf(X, Y, fpm, night float64, bk *gBlk, i, j int, base Col
 // fading the 3D view into the flat ground) while still filtering the streets
 // with the real pixel footprint.
 func (gc *groundCtx) surfLOD(X, Y, fpm, night float64, bk *gBlk, i, j int, base Col, avgLook bool) (s gSurf) {
+	if c := gc.osm; c != nil {
+		if x, y := c.fwd(X, Y); c.coversAny(x, y) {
+			if gc.pixAng > 0 && gc.hc > 1 {
+				fpm *= clamp(fpm/(gc.pixAng*gc.hc), 1, 12)
+			}
+			if avgLook {
+				fpm = math.Max(fpm, 8)
+			}
+			so := c.surfAny(x, y, fpm, night, gc.t)
+			if f := c.edgeFade(x, y); f < 1 {
+				defer func() { s = blendSurf(s, so, f) }()
+			} else {
+				return so
+			}
+		}
+	}
 	lx, ly := X-float64(i)*gB, Y-float64(j)*gB
 	// at grazing angles a pixel covers a long strip of ground: filter by its
 	// long axis (flat ground: distance = fpm/pixAng, 1/cos = distance/hc)
@@ -1170,9 +1235,12 @@ func (r *Renderer) shadeNear(gc *groundCtx, d Vec3, h *gHit) Col {
 	ao := 1.0
 	pool := 0.0
 	glass := false
+	wat := false
 	switch h.kind {
 	case 1:
 		alb, emit, spec, n, glass, ao = gc.shadeBuilding(h, d, fpm, night, nX, nY)
+	case 4:
+		alb, emit, spec, n, glass, ao = gc.osm.shade(gc, h, d, fpm, night)
 	case 2:
 		cn := V(h.X-h.cx, h.Y-h.cy, h.H-h.cz).Mul(1 / h.rr)
 		bump := V(Noise3(h.X*0.9, h.Y*0.9, h.H*0.9), Noise3(h.X*0.9+5, h.Y*0.9, h.H*0.9), Noise3(h.X*0.9, h.Y*0.9+7, h.H*0.9)).Mul(0.45)
@@ -1192,6 +1260,7 @@ func (r *Renderer) shadeNear(gc *groundCtx, d Vec3, h *gHit) Col {
 		s := gc.surf(h.X, h.Y, fpm, night, bk, h.bi, h.bj, base)
 		alb, spec, emit, pool = s.alb, s.spec, s.emit, s.pool
 		_ = pool
+		wat = s.water
 	}
 	// sunlight with shadows
 	L := gc.L
@@ -1225,7 +1294,12 @@ func (r *Renderer) shadeNear(gc *groundCtx, d Vec3, h *gHit) Col {
 			// curtain walls mirror the bright sky near the horizon and the city below
 			skyRef = gc.skyC.Mul(1.7 * (0.45 + 0.55*smoothstep(-0.3, 0.2, ru)))
 		}
-		col = col.Add(skyRef.Mul(spec * (0.25 + fres)))
+		if wat {
+			// water: little diffuse sheen, mostly Fresnel
+			col = col.Add(skyRef.Mul(spec * (0.05 + fres*0.8)))
+		} else {
+			col = col.Add(skyRef.Mul(spec * (0.25 + fres)))
+		}
 		hs := math.Pow(math.Max(0, refl.Dot(L)), 300)
 		col = col.Add(gc.sunC.Mul(spec * hs * 3 * gc.cloudSh))
 	}
@@ -1263,6 +1337,12 @@ func (gc *groundCtx) earthDetail(nL Vec3, lat, lon, fpm, land, texDens, sunDot f
 	if w <= 0 {
 		return gSurf{}, 0
 	}
+	// the surface sample's latitude is taken on the flattened sphere; the
+	// 3D ground uses the geocentric direction (as the camera does)
+	if f := gc.b.Flat; f > 0 {
+		k := 1 / (1 - f)
+		lat = math.Atan(math.Tan(lat*deg)/(k*k)) / deg
+	}
 	rot := gc.zoneRot(lat, lon)
 	X, Y := gc.xy(lat, lon, regionRef(lat), rot)
 	i, j := int(math.Floor(X/gB)), int(math.Floor(Y/gB))
@@ -1278,6 +1358,15 @@ func (gc *groundCtx) earthDetail(nL Vec3, lat, lon, fpm, land, texDens, sunDot f
 		bk = &tmp
 	}
 	night := smoothstep(0.08, -0.12, sunDot)
+	if c := gc.osm; c != nil {
+		if x, y := c.en(lat, lon); c.coversAny(x, y) {
+			so := c.surfAny(x, y, fpm, night, gc.t)
+			if f := c.edgeFade(x, y); f < 1 {
+				return blendSurf(gc.surf(X, Y, fpm, night, bk, i, j, base), so, f), w
+			}
+			return so, w
+		}
+	}
 	s := gc.surf(X, Y, fpm, night, bk, i, j, base)
 	return s, w
 }
@@ -1315,4 +1404,14 @@ func blockAvg(bk *gBlk) Col {
 		c = RGB(0.1, 0.12, 0.06)
 	}
 	return c.Mul(0.9 + 0.2*hashf(bk.seed>>19))
+}
+
+// blendSurf mixes surface a towards b by f.
+func blendSurf(a, b gSurf, f float64) gSurf {
+	a.alb = a.alb.Lerp(b.alb, f)
+	a.emit = a.emit.Lerp(b.emit, f)
+	a.spec = mix(a.spec, b.spec, f)
+	a.pool = mix(a.pool, b.pool, f)
+	a.water = f > 0.5 && b.water || f <= 0.5 && a.water
+	return a
 }

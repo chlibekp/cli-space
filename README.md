@@ -35,6 +35,19 @@ Moon is about 1.3 light-seconds away and Proxima Centauri is 4.24 light years.
   a shadow too, and at dusk its landing lamp lights the ground. Lit windows come
   on at night. Further out, the same layout blends smoothly into districts,
   fields and woods.
+- **Real cities from OpenStreetMap**: the centres of **London, Paris, New York
+  and Prague** are built from real map data. Every building footprint has its
+  mapped height and roof shape (flat, hipped, mansard, dome, skillion,
+  pyramidal), with windows fitted to each facade, shopfronts, floodlit
+  landmarks and city-specific materials (London brick and slate, Paris
+  limestone and zinc, Prague terracotta). The streets, railways, rivers, parks
+  and individual trees are all real. Fly over the Palace of Westminster, the
+  Shard, St Paul's, the Eiffel Tower (open steel lattice, golden at night),
+  Midtown Manhattan or Prague Castle and Charles Bridge. A 7×7 km centre is
+  ray traced in 3D. A 20×20 km land-use map of the wider city (real street
+  network, river, parks, building density) covers the ground around it and
+  lights up street by street at night. Elsewhere the procedural city takes
+  over. The data is made by `cmd/osmfetch`; see `assets/cities/README.md`.
 - **Landing instruments**: a radar altimeter tape (height above the ground or
   the roof below you), a vertical speed indicator, ground speed, time to
   impact, and ground-proximity warnings (`SINK RATE`, `PULL UP`, and a green
@@ -212,6 +225,7 @@ Useful flags:
 | `-px quad\|sext\|oct\|half` | pixels per cell (default: auto, toggle in game with `/`) |
 | `-term` | draw in the terminal instead of opening a window |
 | `-ship 1 -near London -alt 1.5` | start 1.5 km above a city |
+| `-near Earth -lat 48.853 -lon 2.302 -alt 0.17 -hdg 315 -tilt 2` | start at a place, heading 315° (here: the Eiffel Tower) |
 
 Start locations: docked at Meridian Station (on foot in the concourse), Meridian
 Station (Earth orbit), Selene Relay (Moon), Ares Gate (Mars), Cassini Deep
@@ -282,5 +296,8 @@ for finer control. To jump straight in, run
   public catalogues. Exoplanets follow published parameters where known; their
   surfaces are imagined.
 - Cities: approximate coordinates and metro populations.
+- City centres (London, Paris, New York, Prague): © OpenStreetMap
+  contributors, available under the Open Database License (ODbL) 1.0
+  (https://www.openstreetmap.org/copyright), via BBBike extracts.
 
 Ships, stations and all other names are original to this project.
