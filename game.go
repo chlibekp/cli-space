@@ -754,7 +754,7 @@ func (g *Game) navKey(ev Event) {
 		g.NavSel = min(len(g.navItems)-1, g.NavSel+10)
 		g.skipHeader(1)
 	case "enter", "tab":
-		if g.NavSel < len(g.navItems) && g.navItems[g.NavSel].b != nil {
+		if g.NavSel >= 0 && g.NavSel < len(g.navItems) && g.navItems[g.NavSel].b != nil {
 			g.Target = g.navItems[g.NavSel].b
 			g.NavOpen = false
 			g.Msg("Target set: " + g.Target.Name + " — press B to engage quantum drive")
@@ -966,7 +966,9 @@ func (g *Game) Run(fps float64) {
 	start := time.Now()
 	last := start
 	frameDur := time.Duration(float64(time.Second) / fps)
+	beat := hangDog.beat("game loop", nil)
 	for !g.Quit {
+		beat()
 		frameStart := time.Now()
 		g.now = frameStart.Sub(start).Seconds()
 		// input
