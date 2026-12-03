@@ -77,6 +77,7 @@ type Game struct {
 	MapOpen   bool
 	MapZoom   float64
 	MapCenter int
+	Con       Console
 
 	fps       float64
 	quitArmed float64
@@ -291,6 +292,9 @@ func (g *Game) HandleEvent(ev Event) {
 		g.navKey(ev)
 		return
 	}
+	if g.Con.Open && g.consoleKey(ev) {
+		return
+	}
 	if flightKeys[lk] && !(g.MapOpen && (lk == "up" || lk == "down")) {
 		if ev.Kitty {
 			g.held[lk] = math.Inf(1)
@@ -318,6 +322,9 @@ func (g *Game) HandleEvent(ev Event) {
 		}
 		g.quitArmed = g.now
 		g.Msg("Press Esc again to quit")
+	case "z", "Z", "f4":
+		g.Con.Open = true
+		g.HelpOpen, g.MapOpen = false, false
 	case "b", "B":
 		g.EngageQuantum()
 	case "t":
@@ -765,7 +772,8 @@ func (g *Game) RenderFrame(dt float64) {
 		if s.Landed {
 			glow = 0
 		}
-		r.Meshes = append(r.Meshes, MeshInst{M: s.Mesh, Pos: s.Pos().Sub(pos), Q: s.Q, Scale: 0.001, Glow: glow, Lit: lit})
+		lightsOff := s.Subs.Cons[PLights].Ratio() < 0.5
+		r.Meshes = append(r.Meshes, MeshInst{M: s.Mesh, Pos: s.Pos().Sub(pos), Q: s.Q, Scale: 0.001, Glow: glow, Lit: lit, NoLights: lightsOff})
 	}
 	for _, n := range g.NPCs {
 		if n.Anchor.Sys != s.Sys {
@@ -790,6 +798,12 @@ func (g *Game) RenderFrame(dt float64) {
 		}
 	} else if s.QS == QSpool {
 		r.QTEffect = 0.08 * g.Effects.Spool
+	}
+	if g.Con.Open {
+		for i := range r.FB {
+			r.FB[i] = Col{}
+		}
+		return
 	}
 	if g.MapOpen {
 		g.renderMap()
@@ -878,7 +892,11 @@ func (g *Game) Run(fps float64) {
 		} else {
 			g.Update(dt)
 			g.RenderFrame(dt)
-			g.drawHUD()
+			if g.Con.Open {
+				g.drawConsole()
+			} else {
+				g.drawHUD()
+			}
 		}
 		out := t.Frame(g.R.FB, g.R.W, g.R.H, g.Ov)
 		os.Stdout.Write(out)

@@ -33,6 +33,8 @@ func main() {
 	mapView := flag.Bool("map", false, "screenshot: show the system map")
 	help := flag.Bool("keys", false, "print the controls and exit")
 	bench := flag.Int("bench", 0, "with -shot: render this many frames and report timing")
+	conPage := flag.Int("console", 0, "with -shot: show the systems console page 1-6")
+	simS := flag.Float64("sim", 0, "with -shot: simulate this many seconds of flight first (throttle up, then coast)")
 	flag.Parse()
 
 	if *help {
@@ -111,8 +113,34 @@ func main() {
 			for i := 0; i < 30; i++ { // settle the chase camera
 				g.camera(0.1)
 			}
+			for t := 0.0; t < *simS; t += 0.05 {
+				in := Input{}
+				ph := t / *simS
+				switch {
+				case ph < 0.3:
+					in.ThrUp = true
+					in.Boost = ph > 0.15
+				case ph < 0.45:
+					in.Yaw = 1
+					in.StrafeZ = 1
+				case ph < 0.6:
+					in.ThrDown = true
+				}
+				g.now += 0.05
+				g.SimT += 0.05
+				g.U.Update(g.SimT)
+				g.Ship.Update(g, in, 0.05, 0.05)
+			}
+			if *conPage > 0 {
+				g.Con.Open = true
+				g.Con.Page = clampI(*conPage-1, 0, numPages-1)
+			}
 			g.RenderFrame(0.03)
-			g.drawHUD()
+			if g.Con.Open {
+				g.drawConsole()
+			} else {
+				g.drawHUD()
+			}
 			if *bench > 0 {
 				t0 := time.Now()
 				for i := 0; i < *bench; i++ {

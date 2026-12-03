@@ -408,6 +408,9 @@ func (r *Renderer) drawMesh(mi MeshInst) {
 	}
 	// navigation lights
 	for _, l := range m.Lights {
+		if mi.NoLights {
+			break
+		}
 		ph := math.Mod(r.T/l.Period+l.Phase, 1)
 		if ph > 0.15 {
 			continue

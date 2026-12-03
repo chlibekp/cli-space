@@ -36,6 +36,27 @@ Moon is about 1.3 light-seconds away and Proxima Centauri is 4.24 light years.
 - **Quantum drive** for in-system travel at a fraction of c: it spools, aligns,
   then streaks to the target. A **fold jump** takes you between star systems.
   Quantum fuel refills at stations and when you skim a star.
+- **Systems console** (`Z`): a six-page ship computer drawn with half-block
+  pixels and braille plots. Every ship runs a live simulation of its systems:
+  - *Power*: a fusion reactor (off / load-follow / manual set point with
+    ramp rate), a battery bank that buffers peaks, and eight breakers with
+    P1–P3 priorities. Shed load goes lowest priority first.
+  - *Propulsion*: per-nozzle output for every main, retro and RCS thruster,
+    a hydrogen tank with real Isp and exhaust velocity, rocket-equation Δv
+    and burn times, a thrust limiter, a G-limiter and a high-Isp cruise mode.
+  - *Thermal*: eight components heat up and cool with their own time
+    constants. Coolers, pump power and radiators set heat rejection. Overheated
+    engines derate, and stowed radiators lower your IR signature.
+  - *Quantum*: drive breaker, cruise speed (slower costs less fuel), a route
+    planner with ETA and fuel, and a local-star chart with your fold range.
+  - *Navigation*: live orbital elements (Pe, Ap, e, i, period, time to
+    apsides), an orbit diagram, a navball with prograde, normal, radial and
+    target markers, manoeuvre Δv and burn times, and target closing speed.
+    Attitude hold (prograde, retrograde, normal, radial, target, horizon)
+    steers the ship.
+
+  Graphs show two minutes of history. Master caution and warning alerts
+  appear on the flight HUD too.
 - **Other ships** fly around the stations, and there is a nav computer with
   search, a system map, chase, cockpit and orbit cameras, and time warp up to
   ×1,000,000.
@@ -64,6 +85,7 @@ Useful flags:
 | `-fps 30` | frame-rate cap |
 | `-keys` | print the controls |
 | `-shot out.png -near Mars -alt 2000` | render one frame to PNG without a terminal |
+| `-console 1..6` | open the systems console on a page (also with `-shot`) |
 
 Start locations: Meridian Station (Earth orbit), Selene Relay (Moon), Ares Gate
 (Mars), Cassini Deep (Saturn), London Heathrow (landed), Proxima b, TRAPPIST-1e.
@@ -86,6 +108,9 @@ NAVIGATION
   O            auto-align to target
   B            quantum travel / fold jump to the target
   Tab          system map ( + / - zoom, Y re-centre )
+SHIP SYSTEMS
+  Z / F4       systems console (Tab / 1-6 pages, ↑↓ select, ←→ adjust,
+               Enter toggle; flight keys keep working while it is open)
 VIEW & TIME
   C            camera: cockpit / chase / orbit
   + / -        field of view

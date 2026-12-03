@@ -19,12 +19,13 @@ type ProjInfo struct {
 }
 
 type MeshInst struct {
-	M     *Mesh
-	Pos   Vec3 // camera relative (km)
-	Q     Quat
-	Scale float64 // mesh units -> km
-	Glow  float64 // engine glow 0..1
-	Lit   float64 // sunlight visibility
+	M        *Mesh
+	Pos      Vec3 // camera relative (km)
+	Q        Quat
+	Scale    float64 // mesh units -> km
+	Glow     float64 // engine glow 0..1
+	Lit      float64 // sunlight visibility
+	NoLights bool
 }
 
 type Renderer struct {

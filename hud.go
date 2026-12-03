@@ -431,6 +431,7 @@ func (g *Game) drawPanels() {
 	if s.Boosting {
 		boost = "  BOOST"
 	}
+	ys := s.Subs
 	relTo := fmt.Sprintf("%s rel. %s", fmtSpeed(s.RelVel.Len()), s.Ref.Name)
 	if s.Heat > 0.15 {
 		relTo = fmt.Sprintf("RE-ENTRY HEAT %3.0f%%", math.Min(s.Heat, 1)*100)
@@ -441,9 +442,22 @@ func (g *Game) drawPanels() {
 		fmt.Sprintf("SPD  %-14s G %4.1f%s", fmtSpeed(spd), s.Gs, boost),
 		relTo,
 		thr,
-		fmt.Sprintf("FUEL %s %5.1f%%  HULL %3.0f%%", bar(s.Fuel/100, 8), s.Fuel, s.Hull),
+		fmt.Sprintf("QT   %s %5.1f%%  HULL %3.0f%%", bar(s.Fuel/100, 8), s.Fuel, s.Hull),
+		fmt.Sprintf("H₂   %s %5.1f%%  Δv %s", bar(ys.H2/ys.Spec.H2Cap, 8), ys.H2/ys.Spec.H2Cap*100, fmtSpeed(s.DeltaV())),
+		fmt.Sprintf("PWR  %-8s BATT %3.0f%%", fmtMW(ys.Gen), ys.Batt/ys.Spec.BattMWh*100),
 	}
-	cols := [][3]uint8{cWhite, mc, {}, cDim, {}, {}}
+	cols := [][3]uint8{cWhite, mc, {}, cDim, {}, {}, {}, {}}
+	if ys.H2 < ys.Spec.H2Cap*0.15 {
+		cols[6] = cWarn
+	}
+	switch {
+	case len(ys.Warnings) > 0:
+		lines = append(lines, "▲ WARNING: "+ys.Warnings[0]+"  (Z)")
+		cols = append(cols, cWarn)
+	case len(ys.Cautions) > 0:
+		lines = append(lines, "● CAUTION: "+ys.Cautions[0]+"  (Z)")
+		cols = append(cols, [3]uint8{255, 190, 80})
+	}
 	if s.Heat > 0.15 {
 		cols[3] = cWarn
 	}
@@ -681,6 +695,9 @@ var helpLines = []string{
 	"  O            auto-align nose to target",
 	"  B            engage quantum drive (or fold jump to another star)",
 	"  Tab          system map ( + / - zoom,  Y re-centre )",
+	"SHIP SYSTEMS",
+	"  Z / F4       systems console: power, propulsion, thermal, quantum, nav",
+	"               (Tab or 1-6 page, ↑↓ select, ←→ adjust, Enter toggle)",
 	"VIEW & TIME",
 	"  C            camera: cockpit / chase / orbit",
 	"  + / -        zoom (field of view)",
@@ -688,7 +705,7 @@ var helpLines = []string{
 	"  ] / [        time warp faster / slower,  0  real time,  P pause",
 	"  H            this help            Esc Esc   quit",
 	"",
-	"Fly close to stations to refuel. Near a star the fuel scoop recharges you.",
+	"Fly close to stations to refuel H₂ and quantum fuel. Stars recharge QT fuel.",
 	"Tip: pick Earth cities in the nav computer and quantum to them at night.",
 }
 

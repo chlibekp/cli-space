@@ -65,20 +65,23 @@ type Ship struct {
 	Fuel     float64
 	Hull     float64
 
-	QS        QState
-	QTimer    float64
-	QTarget   *Body
-	QV        float64 // current quantum speed km/s
-	QVmax     float64
-	QDist0    float64
-	QJump     bool
-	QOffset   float64
-	QArrDir   Vec3 // arrival direction from the target, chosen at the start of travel
-	Thrust    Vec3 // last commanded thrust (body frame, fraction)
-	AutoAlign bool
-	Gs        float64
-	Frame     Vec3    // flight-assist rest frame velocity relative to Ref (km/s)
-	Heat      float64 // re-entry heating 0..1
+	QS         QState
+	QTimer     float64
+	QTarget    *Body
+	QV         float64 // current quantum speed km/s
+	QVmax      float64
+	QDist0     float64
+	QJump      bool
+	QOffset    float64
+	QArrDir    Vec3 // arrival direction from the target, chosen at the start of travel
+	Thrust     Vec3 // last commanded thrust (body frame, fraction)
+	AutoAlign  bool
+	Gs         float64
+	Frame      Vec3    // flight-assist rest frame velocity relative to Ref (km/s)
+	Heat       float64 // re-entry heating 0..1
+	Subs       *Systems
+	refuelling bool
+	RotCmd     Vec3 // normalised rotation command (for the RCS readout)
 }
 
 // Pos returns the system-local position.
@@ -88,7 +91,7 @@ func (s *Ship) Pos() Vec3 { return s.Ref.Pos.Add(s.Rel) }
 func (s *Ship) Vel() Vec3 { return s.Ref.Vel.Add(s.RelVel) }
 
 func NewShip(spec *ShipSpec) *Ship {
-	return &Ship{Spec: spec, Mesh: spec.MakeMesh(), Q: QIdent(), Coupled: true, Fuel: 100, Hull: 100}
+	return &Ship{Spec: spec, Mesh: spec.MakeMesh(), Q: QIdent(), Coupled: true, Fuel: 100, Hull: 100, Subs: NewSystems(spec)}
 }
 
 // Input is the per-frame control state.
@@ -181,11 +184,23 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 	sp := s.Spec
 	s.Boosting = in.Boost
 	// ---------------- rotation (real time)
+	defer s.updateSystems(g, dt, simDt)
 	tgt := Vec3{in.Pitch * sp.Pitch * deg, in.Roll * sp.Roll * deg, -in.Yaw * sp.Yaw * deg}
 	if s.Boosting {
 		tgt = tgt.Mul(1.15)
 	}
+	if in.Pitch == 0 && in.Roll == 0 && in.Yaw == 0 && s.QS == QIdle && !s.AutoAlign {
+		if w, ok := s.applyHold(g, dt); ok {
+			tgt = w
+		}
+	}
+	// without RCS the reaction wheels still turn the ship, slowly
+	tgt = tgt.Mul(math.Max(s.Subs.RCSFactor, 0.3))
 	k := 1 - math.Exp(-dt/0.18)
+	s.RotCmd = Vec3{
+		clamp((tgt.X-s.AngVel.X)/(sp.Pitch*deg)*3, -1, 1),
+		clamp((tgt.Y-s.AngVel.Y)/(sp.Roll*deg)*3, -1, 1),
+		clamp((tgt.Z-s.AngVel.Z)/(sp.Yaw*deg)*3, -1, 1)}
 	s.AngVel = s.AngVel.Add(tgt.Sub(s.AngVel).Mul(k))
 	if s.QS != QIdle || s.AutoAlign {
 		s.alignTo(g, dt)
@@ -208,7 +223,7 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 
 	// ---------------- quantum travel
 	if s.QS == QSpool {
-		s.QTimer -= dt
+		s.QTimer -= dt * s.Subs.QDFactor
 		g.Effects.Spool = 1 - s.QTimer/sp.QSpool
 		if s.QTimer <= 0 && s.alignError(g) < 2*deg {
 			s.beginTravel(g)
@@ -257,6 +272,10 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 		boost = sp.Boost
 	}
 	accF, accB, accS, accU := sp.AccFwd*boost/1000, sp.AccBack*boost/1000, sp.AccStrafe*boost/1000, sp.AccUp*boost/1000
+	nomF, nomS, nomU := sp.AccFwd/1000, sp.AccStrafe/1000, sp.AccUp/1000
+	pm, pr := s.perf()
+	accF, accB, accS, accU = accF*pm, accB*pm, accS*pr, accU*pr
+	glim := s.Subs.GLimit * g0 / 1000
 	vmax := s.MaxSpeed()
 	var thr Vec3
 	// station keeping: lock the frame to a nearby station
@@ -325,7 +344,16 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 			}
 			aBody = Vec3{in.StrafeX * accS, f * fa, in.StrafeZ * accU}
 		}
-		thr = Vec3{aBody.X / accS, aBody.Y / math.Max(accF, 1e-9), aBody.Z / accU}
+		if glim > 0 {
+			if l := aBody.Len(); l > glim {
+				aBody = aBody.Mul(glim / l)
+			}
+		}
+		s.burnFuel(aBody.Len(), h, s.Boosting)
+		thr = Vec3{aBody.X / nomS, aBody.Y / nomF, aBody.Z / nomU}
+		if aBody.Y < 0 {
+			thr.Y = aBody.Y / (sp.AccBack / 1000)
+		}
 		a := s.Q.Rotate(aBody).Add(grav).Add(drag)
 		s.Gs = s.Q.Rotate(aBody).Len() * 1000 / 9.80665
 		s.RelVel = s.RelVel.Add(a.Mul(h))
@@ -342,9 +370,15 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 	s.updateRef(g)
 	// refuel near stations / stars
 	for _, b := range s.Sys.Bodies {
-		if b.Kind == KStation && s.Pos().Sub(b.Pos).Len() < 5 && s.Fuel < 100 {
+		y := s.Subs
+		if b.Kind == KStation && s.Pos().Sub(b.Pos).Len() < 5 && (s.Fuel < 100 || y.H2 < y.Spec.H2Cap) {
+			if s.Fuel < 99 || y.H2 < y.Spec.H2Cap*0.99 {
+				s.refuelling = true
+			}
 			s.Fuel = math.Min(100, s.Fuel+dt*25)
-			if s.Fuel >= 100 {
+			y.H2 = math.Min(y.Spec.H2Cap, y.H2+y.Spec.H2Cap*0.25*dt)
+			if s.Fuel >= 100 && y.H2 >= y.Spec.H2Cap && s.refuelling {
+				s.refuelling = false
 				g.Msg("Refuelled at " + b.Name)
 			}
 		}
@@ -575,7 +609,8 @@ func fuelCost(s *Ship, dist float64, jump bool) float64 {
 	if jump {
 		return dist / LY / s.Spec.JumpRange * 100
 	}
-	return dist / AU * 0.5
+	// a slower quantum speed setting is more economical
+	return dist / AU * 0.5 * (0.4 + 0.6*s.Subs.QSpeedSet)
 }
 
 func (g *Game) EngageQuantum() {
@@ -598,6 +633,10 @@ func (g *Game) EngageQuantum() {
 	}
 	if s.Landed {
 		g.Msg("Cannot spool while landed — lift off first")
+		return
+	}
+	if !s.Subs.Cons[PQuantum].On {
+		g.Msg("Quantum drive breaker is open — enable it in the systems console (Z)")
 		return
 	}
 	jump := t.Sys != s.Sys
@@ -647,7 +686,7 @@ func (s *Ship) beginTravel(g *Game) {
 	if s.QJump {
 		s.QVmax = math.Max(dist/18, s.Spec.QSpeed*CLight)
 	} else {
-		s.QVmax = s.Spec.QSpeed * CLight
+		s.QVmax = s.Spec.QSpeed * CLight * s.Subs.QSpeedSet
 	}
 	s.Fuel -= fuelCost(s, dist, s.QJump)
 	g.Effects.Spool = 0
