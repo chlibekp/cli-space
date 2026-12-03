@@ -94,6 +94,11 @@ type Ship struct {
 	dockSt    *StationInfo
 	dockIdx   int
 	dockPhase int
+	// docking computer state in the station frame (metres); the station
+	// moves between frames, so the pose is carried here, not re-derived
+	autoPL   Vec3
+	autoQL   Quat
+	autoInit bool
 }
 
 // Pos returns the system-local position.

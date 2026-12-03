@@ -478,7 +478,7 @@ func stationGeometry(kind int) stationGeom {
 	switch kind {
 	case 0:
 		return stationGeom{hubR: 45, hubHalf: 160, hallW: 18, hallLen: 150, floor: -4, ceil: 7, pier: -1, pierLen: 760,
-			gates: []gateDef{{30, 1, 45, "A1"}, {75, 1, 60, "A2"}, {165, 1, 120, "A3"}, {30, -1, 45, "B1"}, {95, -1, 140, "B2"}, {165, -1, 45, "B3"}},
+			gates:     []gateDef{{30, 1, 45, "A1"}, {75, 1, 60, "A2"}, {165, 1, 120, "A3"}, {30, -1, 45, "B1"}, {95, -1, 140, "B2"}, {165, -1, 45, "B3"}},
 			pierGates: []gateDef{{-460, -1, 300, "C1"}, {-600, 1, 700, "C2"}, {-760, -1, 160, "C3"}},
 			keep: [][2]Vec3{{V(-460, -10, -10), V(460, 10, 10)}, {V(-10, -10, -460), V(10, 10, 460)},
 				{V(-390, -250, -70), V(390, -230, 70)}, {V(-390, 230, -70), V(390, 250, 70)}}}
@@ -638,10 +638,14 @@ func BuildStation(body *Body) *StationInfo {
 		}
 		b.sign(V(0, y0-s*wallT, fl+3.1), V(0, -s, 0), "CAPITAL PIER  ·  BERTHS C1–C3", 0.3, RGB(1, 0.7, 0.3))
 		for _, gd := range G.pierGates {
+			// capital berths get a long collar so wide hulls clear the pier
 			x0 := 3 + wallT
 			P := 12.0
+			if gd.maxLen > 400 {
+				P = 36
+			}
 			if gd.side < 0 {
-				x0, P = -3-wallT, -12
+				x0, P = -x0, -P
 			}
 			si.addGate(b, gd, x0, P, fl, signC, true)
 			si.Trams = append(si.Trams, V(-gd.side*1.5, gd.y+s*3, fl))
@@ -783,6 +787,22 @@ func (b *IB) stationShops(G stationGeom, kind int, si *StationInfo) {
 		b.emissive(V(-0.35, 4-0.41, fl+0.5), V(0.35, 4-0.4, fl+1.25), MatScreen, RGB(0.4, 0.85, 1))
 		b.item(ItemFleet, V(0, 4, fl+1.0), 1.5, "Fleet terminal: call a ship to a gate", 0)
 		return
+	}
+	// observation gallery: a glass floor over the planet below
+	gy0, gy1 := -26.0, -8.0
+	b.cutFloor(V(-7, gy0, fl), V(7, gy1, fl), fl)
+	b.glass(V(-7, gy0, fl-0.08), V(7, gy1, fl))
+	b.last().Mat = MatGlass
+	for _, x := range []float64{-7.15, 7} {
+		b.add(V(x, gy0-0.15, fl-0.3), V(x+0.15, gy1+0.15, fl+0.02), MatMetal, RGB(0.4, 0.4, 0.42))
+	}
+	for y := gy0; y <= gy1+0.01; y += 6 {
+		b.add(V(-7, y-0.08, fl-0.3), V(7, y+0.08, fl+0.01), MatMetal, RGB(0.4, 0.4, 0.42))
+	}
+	b.zone("Observation Gallery", V(-7, gy0, fl), V(7, gy1, fl+3))
+	for _, x := range []float64{-8.2, 8.2} {
+		b.add(V(x-0.3, gy0+3, fl), V(x+0.3, gy1-3, fl+0.45), MatWood, RGB(0.35, 0.22, 0.12))
+		b.item(ItemCrewSeat, V(x, (gy0+gy1)/2, fl+0.8), 2.5, "Sit and watch the planet turn", 0)
 	}
 	// central plaza: holo of the parent world, benches and planters
 	py := -HL * 0.45

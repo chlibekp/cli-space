@@ -104,16 +104,16 @@ type Item struct {
 }
 
 type Door struct {
-	Box    int
-	Axis   int     // slide axis
-	Dir    float64 // +1 / -1
-	Open   float64 // 0 closed .. 1 open
-	Want   bool
-	Auto   bool // opens when someone is near
-	Locked bool
-	Lock   string // why it is locked
-	Name   string
-	Closed [2]Vec3
+	Box     int
+	Axis    int     // slide axis
+	Dir     float64 // +1 / -1
+	Open    float64 // 0 closed .. 1 open
+	Want    bool
+	Auto    bool // opens when someone is near
+	Locked  bool
+	Lock    string // why it is locked
+	Name    string
+	Closed  [2]Vec3
 	Airlock bool
 	Port    int // station: dock port index; ship: -1
 }
@@ -149,25 +149,25 @@ type Seat struct {
 }
 
 type Interior struct {
-	Name   string
-	Boxes  []IBox
-	Lights []ILight
-	Zones  []Zone
-	Items  []Item
-	Doors  []*Door
-	Decals []Decal
-	Links  []Link
-	Amb    Col
-	Pilot  Seat // where the pilot sits (ships)
-	Spawn  Vec3
+	Name     string
+	Boxes    []IBox
+	Lights   []ILight
+	Zones    []Zone
+	Items    []Item
+	Doors    []*Door
+	Decals   []Decal
+	Links    []Link
+	Amb      Col
+	Pilot    Seat // where the pilot sits (ships)
+	Spawn    Vec3
 	SpawnYaw float64
 	Airlock  Vec3 // ships: centre of the outer airlock door, floor + 1.1 m
 	AirFloor float64
 	Hangar   []HangarSlot // parked craft drawn as meshes
 
-	nodes []bvhNode
-	idx   []int32
-	baked atomic.Bool
+	nodes  []bvhNode
+	idx    []int32
+	baked  atomic.Bool
 	baking atomic.Bool
 	bakeMu sync.Mutex
 	lo, hi Vec3

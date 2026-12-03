@@ -263,6 +263,7 @@ func (g *Game) RequestDock() {
 		if !s.AutoDock {
 			s.AutoDock = true
 			s.AutoAlign = false
+			s.autoInit = false
 			g.Msg(fmt.Sprintf("Docking computer engaged: approaching gate %s", s.DockReq.Name))
 		} else {
 			s.AutoDock = false
@@ -342,6 +343,9 @@ func (g *Game) updateDocking(s *Ship, in Input, dt float64) {
 	x := dockXform(s, s.DockReq)
 	pl, ql := dockLocal(s, b)
 	if s.AutoDock {
+		if s.autoInit {
+			pl, ql = s.autoPL, s.autoQL
+		}
 		if in.Pitch != 0 || in.Yaw != 0 || in.Roll != 0 || in.ThrUp || in.ThrDown || in.StrafeX != 0 || in.StrafeZ != 0 {
 			s.AutoDock = false
 			g.Msg("Docking computer disengaged: manual control")
@@ -374,6 +378,7 @@ func (g *Game) updateDocking(s *Ship, in Input, dt float64) {
 			k = math.Min(1, dt*2)
 		}
 		nq := QSlerp(ql, x.Q, k)
+		s.autoPL, s.autoQL, s.autoInit = np, nq, true
 		s.Rel = b.Pos.Add(b.Q.Rotate(np.Mul(0.001))).Sub(s.Ref.Pos)
 		s.RelVel = b.Vel.Sub(s.Ref.Vel).Add(b.Q.Rotate(d.Mul(vmax / math.Max(dl, 1) * 0.001)))
 		s.Frame = b.Vel.Sub(s.Ref.Vel)

@@ -9,25 +9,25 @@ import (
 // Walking around: the player's body inside a ship or station interior.
 
 type Foot struct {
-	Host   *Interior
-	Ship   *Ship        // host is this ship's interior
-	St     *StationInfo // host is this station
-	Pos    Vec3         // feet, host local metres
-	Vel    Vec3
-	Yaw    float64 // 0 faces +Y, positive turns right
-	Pitch  float64
-	Crouch bool
-	crouch float64
-	Ground bool
-	bob    float64
-	Seated bool
-	seatAt Vec3
-	look   int // item under the crosshair, -1 none
-	Fade   float64
-	fadeTo func()
-	Menu   int // 0 none, 1 fleet terminal
+	Host     *Interior
+	Ship     *Ship        // host is this ship's interior
+	St       *StationInfo // host is this station
+	Pos      Vec3         // feet, host local metres
+	Vel      Vec3
+	Yaw      float64 // 0 faces +Y, positive turns right
+	Pitch    float64
+	Crouch   bool
+	crouch   float64
+	Ground   bool
+	bob      float64
+	Seated   bool
+	seatAt   Vec3
+	look     int // item under the crosshair, -1 none
+	Fade     float64
+	fadeTo   func()
+	Menu     int // 0 none, 1 fleet terminal
 	lastZone string
-	stepT  float64
+	stepT    float64
 }
 
 const (

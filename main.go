@@ -15,8 +15,8 @@ import (
 )
 
 func main() {
-	ship := flag.Int("ship", 0, "ship index to skip the title screen with (1-3); 0 shows the title")
-	start := flag.Int("start", 1, "start location (1-7) when using -ship")
+	ship := flag.Int("ship", 0, "ship index to skip the title screen with (1-6); 0 shows the title")
+	start := flag.Int("start", 1, "start location (1-8) when using -ship; 1 is docked at Meridian Station")
 	mode := flag.String("mode", "", "render mode: true, 256, ascii, mono (default: auto-detect)")
 	pxFlag := flag.String("px", "auto", "pixels per cell: half (1x2), quad (2x2), sext (2x3), oct (2x4) or auto")
 	fps := flag.Float64("fps", 30, "target frames per second")

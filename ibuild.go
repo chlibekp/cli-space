@@ -199,7 +199,7 @@ var (
 		Trim: RGB(0.04, 0.045, 0.05), Accent: RGB(0.05, 0.35, 0.6), LightCol: RGB(0.75, 0.85, 1.0), LightInt: 2.4, LightGap: 4}
 	stConcourse = Style{Floor: MatTile, Wall: MatPanel, Ceil: MatCeil,
 		FloorCol: RGB(0.42, 0.42, 0.4), WallCol: RGB(0.66, 0.66, 0.64), CeilCol: RGB(0.7, 0.7, 0.7),
-		Trim: RGB(0.12, 0.12, 0.13), Accent: RGB(0.75, 0.45, 0.08), LightCol: RGB(1.0, 0.96, 0.9), LightInt: 9, LightGap: 6, Gloss: 0.35}
+		Trim: RGB(0.12, 0.12, 0.13), Accent: RGB(0.75, 0.45, 0.08), LightCol: RGB(1.0, 0.96, 0.9), LightInt: 9, LightGap: 6, Gloss: 0.16}
 	stQuarters = Style{Floor: MatCarpet, Wall: MatPanel, Ceil: MatCeil,
 		FloorCol: RGB(0.25, 0.16, 0.1), WallCol: RGB(0.6, 0.56, 0.5), CeilCol: RGB(0.62, 0.6, 0.57),
 		Trim: RGB(0.2, 0.13, 0.08), Accent: RGB(0.4, 0.25, 0.12), LightCol: RGB(1.0, 0.85, 0.65), LightInt: 3, LightGap: 3.5}
@@ -221,11 +221,11 @@ const (
 // Opening in a wall. Wall: 0 -X, 1 +X, 2 -Y, 3 +Y. C is the centre along the
 // wall, Sill the bottom above the floor.
 type Opening struct {
-	Wall       int
-	C, W, H    float64
-	Sill       float64
-	Kind       int
-	Name       string
+	Wall    int
+	C, W, H float64
+	Sill    float64
+	Kind    int
+	Name    string
 }
 
 // room builds a room whose free space is lo..hi. skip is a bitmask of walls
@@ -546,10 +546,48 @@ func (b *IB) crateStack(x, y, floor float64, seed int) {
 }
 
 func (b *IB) plant(x, y, floor, s float64) {
-	b.add(V(x-0.3*s, y-0.3*s, floor), V(x+0.3*s, y+0.3*s, floor+0.5*s), MatPaint, RGB(0.3, 0.28, 0.25))
-	b.add(V(x-0.26*s, y-0.26*s, floor+0.5*s), V(x+0.26*s, y+0.26*s, floor+0.53*s), MatRubber, RGB(0.1, 0.07, 0.05))
-	b.add(V(x-0.4*s, y-0.4*s, floor+0.53*s), V(x+0.4*s, y+0.4*s, floor+1.1*s), MatPlant, RGB(0.12, 0.35, 0.1))
-	b.add(V(x-0.25*s, y-0.25*s, floor+1.1*s), V(x+0.25*s, y+0.25*s, floor+1.5*s), MatPlant, RGB(0.15, 0.4, 0.12))
+	b.add(V(x-0.3*s, y-0.3*s, floor), V(x+0.3*s, y+0.3*s, floor+0.45*s), MatPaint, RGB(0.32, 0.3, 0.27))
+	b.add(V(x-0.33*s, y-0.33*s, floor+0.45*s), V(x+0.33*s, y+0.33*s, floor+0.5*s), MatMetal, RGB(0.25, 0.24, 0.22))
+	b.add(V(x-0.27*s, y-0.27*s, floor+0.5*s), V(x+0.27*s, y+0.27*s, floor+0.52*s), MatRubber, RGB(0.09, 0.06, 0.04))
+	// a stem and a crown of leaf clusters of different sizes and greens
+	b.add(V(x-0.03*s, y-0.03*s, floor+0.5*s), V(x+0.03*s, y+0.03*s, floor+1.0*s), MatWood, RGB(0.2, 0.13, 0.07))
+	seed := uint32(math.Float64bits(x*13+y*7) >> 24)
+	for k := 0; k < 7; k++ {
+		h := uint32(k)*977 + seed
+		r := (0.12 + 0.16*hashF(h)) * s
+		ox := (hashF(h+1) - 0.5) * 0.6 * s
+		oy := (hashF(h+2) - 0.5) * 0.6 * s
+		oz := (0.75 + 0.6*hashF(h+3)) * s
+		g := RGB(0.08+0.08*hashF(h+4), 0.25+0.2*hashF(h+5), 0.06+0.05*hashF(h+6))
+		i := b.add(V(x+ox-r, y+oy-r, floor+oz-r*0.8), V(x+ox+r, y+oy+r, floor+oz+r*0.8), MatPlant, g)
+		b.in.Boxes[i].Flags |= FNoCollide
+	}
+	b.add(V(x-0.2*s, y-0.2*s, floor+0.5*s), V(x+0.2*s, y+0.2*s, floor+0.9*s), MatPlant, RGB(0.1, 0.3, 0.08))
+}
+
+// cutFloor makes a hole lo..hi (x, y) in the floor slabs whose top is at z,
+// splitting them around it.
+func (b *IB) cutFloor(lo, hi Vec3, z float64) {
+	var keep []IBox
+	var add []IBox
+	for _, bx := range b.in.Boxes {
+		if math.Abs(bx.Max.Z-z) > 1e-6 || bx.Max.Z-bx.Min.Z > wallT+1e-6 || bx.Max.X <= lo.X || bx.Min.X >= hi.X || bx.Max.Y <= lo.Y || bx.Min.Y >= hi.Y {
+			keep = append(keep, bx)
+			continue
+		}
+		piece := func(x0, y0, x1, y1 float64) {
+			if x1-x0 > 1e-6 && y1-y0 > 1e-6 {
+				p := bx
+				p.Min.X, p.Min.Y, p.Max.X, p.Max.Y = x0, y0, x1, y1
+				add = append(add, p)
+			}
+		}
+		piece(bx.Min.X, bx.Min.Y, bx.Max.X, lo.Y)
+		piece(bx.Min.X, hi.Y, bx.Max.X, bx.Max.Y)
+		piece(bx.Min.X, math.Max(lo.Y, bx.Min.Y), lo.X, math.Min(hi.Y, bx.Max.Y))
+		piece(hi.X, math.Max(lo.Y, bx.Min.Y), bx.Max.X, math.Min(hi.Y, bx.Max.Y))
+	}
+	b.in.Boxes = append(keep, add...)
 }
 
 func (b *IB) table(x0, y0, x1, y1, floor float64, col Col) {

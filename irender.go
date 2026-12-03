@@ -285,13 +285,15 @@ func material(b *IBox, f int8, p, lo, hi Vec3, t float64) (Col, Col, float64, fl
 		st := seam(w, 0.25, 0.01)
 		return base.Mul(wv * (0.75 + 0.25*st)), Col{}, 0.02, 8
 	case MatPlant:
-		l := cellHash(int(u*9), int(w*9), 13)
-		l2 := cellHash(int(u*23+3), int(w*23), 17)
-		g := 0.35 + 0.65*l*l2
-		if l < 0.15 {
-			g = 0.08
+		// overlapping leaf shapes: elongated cells at two scales
+		l := cellHash(int(math.Floor(u*14)), int(math.Floor(w*6)), 13)
+		l2 := cellHash(int(math.Floor(u*31+3)), int(math.Floor(w*13)), 17)
+		vein := 0.85 + 0.15*math.Abs(math.Sin(u*90+w*30))
+		g := (0.45 + 0.55*l) * (0.6 + 0.4*l2) * vein
+		if l2 < 0.1 {
+			g *= 0.25
 		}
-		return base.Mul(g), Col{}, 0.15, 30
+		return base.Mul(g), Col{}, 0.25, 25
 	case MatMetal:
 		br := 0.9 + 0.1*math.Sin(u*900+cellHash(int(w*200), 0, 1)*4)
 		return base.Mul(br), Col{}, 0.9, 90

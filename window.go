@@ -72,12 +72,15 @@ type winApp struct {
 	g        *Game
 	frameDur float64
 
-	mu      sync.Mutex
-	in      winInput
-	ready   *winFrame
-	bufs    [3]*winFrame
-	quit    atomic.Bool
-	mouseOn atomic.Bool
+	mu       sync.Mutex
+	in       winInput
+	ready    *winFrame
+	bufs     [3]*winFrame
+	quit     atomic.Bool
+	mouseOn  atomic.Bool
+	footOn   atomic.Bool // walking: capture the cursor for mouse look
+	captured bool
+	shiftOn  bool
 
 	// window side
 	cellPt  int
@@ -271,6 +274,7 @@ func (a *winApp) gameLoop() {
 		last = frameStart
 		g.step(dt, a.frameDur)
 		a.mouseOn.Store(g.T.Mouse)
+		a.footOn.Store(g.Foot != nil && g.Foot.Menu == 0 && !g.NavOpen && !g.HelpOpen)
 		if g.T.Native {
 			a.buildNative()
 		} else {
@@ -585,6 +589,30 @@ func (a *winApp) input(cw, ch int) (evs []Event, letters map[string]bool, focusL
 		}
 	}
 
+	// Shift is a held key (run while walking, boost in flight)
+	if shift != a.shiftOn {
+		a.shiftOn = shift
+		evs = append(evs, Event{Key: "shift", Kitty: true, Release: !shift})
+	}
+
+	// mouse look while walking: capture the cursor and send its motion
+	if a.footOn.Load() {
+		mx, my := ebiten.CursorPosition()
+		if !a.captured {
+			ebiten.SetCursorMode(ebiten.CursorModeCaptured)
+			a.captured = true
+		} else if dx, dy := mx-a.lastMX, my-a.lastMY; dx != 0 || dy != 0 {
+			evs = append(evs, Event{Look: true, DX: float64(dx), DY: float64(dy)})
+		}
+		a.lastMX, a.lastMY = mx, my
+		return
+	}
+	if a.captured {
+		ebiten.SetCursorMode(ebiten.CursorModeVisible)
+		a.captured = false
+		a.lastMX, a.lastMY = -1, -1
+	}
+
 	// mouse (only while mouse flight is on, as in the terminal)
 	if a.mouseOn.Load() {
 		mx, my := ebiten.CursorPosition()
@@ -604,4 +632,3 @@ func (a *winApp) input(cw, ch int) (evs []Event, letters map[string]bool, focusL
 	}
 	return
 }
-

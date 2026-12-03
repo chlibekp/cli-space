@@ -1,10 +1,16 @@
 # CLI SPACE
 
-A space flight sim drawn entirely with text characters. It opens in its own
-window on macOS and Windows, or runs in any terminal. Every frame is ray traced
-on the CPU and drawn with characters: block glyphs that split each cell into
+A space flight sim with walkable ships and stations, ray traced on the CPU.
+It opens in its own window on macOS and Windows (and Linux with `-tags window`)
+and draws a full-resolution picture there. It still runs in any terminal too,
+where the same picture is drawn with block glyphs that split each cell into
 2×2, 2×3 or 2×4 pixels in 24-bit colour, with fallbacks for half blocks, 256
 colours, ASCII and monochrome.
+
+You can start docked at a space station, walk down the concourse to the gate
+where your ship waits, cross the airlock, sit in the pilot seat, undock and
+fly. Six ships, from a 19 m fighter to a 600 m carrier, all have interiors you
+can walk through.
 
 Space is shown at real scale. Planets sit where they really are right now (JPL
 orbital elements, IAU rotation models), so Earth's day/night line and the Moon's
@@ -45,9 +51,34 @@ Moon is about 1.3 light-seconds away and Proxima Centauri is 4.24 light years.
   Barnard's Star, Sirius, Epsilon Eridani, Tau Ceti, TRAPPIST-1 (seven planets),
   Vega, Betelgeuse and more. The background sky is about 9,000 stars plus the
   Milky Way, with correct parallax when you jump between systems.
-- **Three ships**, all original designs: the Kestrel F7 light fighter, the
-  Wayfarer X3 long-range explorer and the Atlas Hauler. Each has a 3D mesh,
-  engine glow and nav lights.
+- **Six ships**, all original designs: the Kestrel F7 light fighter, the
+  Wayfarer X3 long-range explorer, the Atlas Hauler, the Marlin C4 corvette
+  (112 m), the Bastion frigate (262 m) and the Leviathan carrier (600 m, with
+  a flight deck that holds smaller craft). Each has a 3D mesh, engine glow and
+  nav lights, and a full interior.
+- **Walking around**: press `Y` to leave the pilot seat. Interiors are built
+  room by room (cockpit or bridge, CIC, crew quarters, mess, med bay, lab,
+  armory, cargo holds, engineering with a reactor, hangars) with sliding
+  doors, stairs, windows onto space, signs, consoles and furniture. Walk with
+  WASD and look with the mouse (or arrows), run, crouch and jump. Sit in any
+  seat with `E`; the pilot seat gives you the controls again.
+- **Space stations you can walk around**: Meridian Station has a 300 m
+  concourse with shops, a food court, a skylight, a glass-floored observation
+  gallery over Earth, and a 760 m pier with moving walkways and a tram to the
+  far gates. Selene Relay, Ares Gate and Cassini Deep have their own layouts.
+- **Docking**: near a station press `G` to ask for a gate. The station assigns
+  a docking collar that fits your ship, shows it on the HUD with range,
+  closing speed and alignment, and you can fly in by hand (touch the collar
+  below 3 m/s) or let the docking computer do it. Once docked the airlocks are
+  joined and you walk straight from the ship into the station. Several ships
+  can dock at once, and you can look out of one ship's window at another.
+- **Your fleet**: all six ships start docked at Meridian Station. Fleet
+  terminals at the gates show where each one is and bring any of them to a
+  free gate.
+- **Lighting**: interiors use baked soft-shadowed light maps with ambient
+  occlusion (computed in the background when you arrive), glossy floors that
+  reflect the lights, glass with fresnel, holograms and force fields. Sunlight
+  and planet light come in through windows.
 - **Flight model**: Newtonian physics with patched-conic gravity. Coupled
   flight assist holds you in orbit, in the planet's co-rotating air or locked
   to a station; decoupled mode is pure inertia. The atmosphere has drag and
@@ -99,11 +130,12 @@ Build with `-tags noaudio` to leave sound out entirely.
 ### Window or terminal
 
 On macOS and Windows, CLI SPACE opens its own window (built with
-[Ebitengine](https://ebitengine.org)). The window shows exactly the same
-character-cell picture as a terminal: the same 2×3 sextant glyphs, half blocks,
-braille graphs and text, drawn with a bundled DejaVu Sans Mono font. Because the
-window draws the block glyphs itself, it always uses 2×3 pixels per cell and
-24-bit colour, whatever terminal or font you have. Window keys:
+[Ebitengine](https://ebitengine.org)). The window renders real pixels: the
+scene is traced at a resolution that adapts to keep the frame rate up and is
+scaled smoothly to the window, with the HUD drawn on top as translucent panels
+in a bundled DejaVu Sans Mono font. Press `/` in the window to switch to the
+character-cell look instead (2×3 sextants, octants, half blocks or quadrants),
+or start with `-cells`. Window keys:
 
 | key | action |
 |-----|--------|
@@ -154,7 +186,10 @@ Useful flags:
 
 | flag | meaning |
 |------|---------|
-| `-ship 1..3 -start 1..7` | skip the title screen |
+| `-ship 1..6 -start 1..8` | skip the title screen |
+| `-cells` | window: draw with character cells like a terminal |
+| `-shot out.png -native` | screenshot with real pixels (`-pw`, `-ph` set the size) |
+| `-aboard Leviathan` | screenshot: stand inside that ship (with `-start 1`) |
 | `-mode true\|256\|ascii\|mono` | force a render mode |
 | `-time 2026-12-24T22:00:00Z` | start at a given UTC time (default: now) |
 | `-fps 30` | frame-rate cap |
@@ -166,8 +201,9 @@ Useful flags:
 | `-term` | draw in the terminal instead of opening a window |
 | `-ship 1 -near London -alt 1.5` | start 1.5 km above a city |
 
-Start locations: Meridian Station (Earth orbit), Selene Relay (Moon), Ares Gate
-(Mars), Cassini Deep (Saturn), London Heathrow (landed), Proxima b, TRAPPIST-1e.
+Start locations: docked at Meridian Station (on foot in the concourse), Meridian
+Station (Earth orbit), Selene Relay (Moon), Ares Gate (Mars), Cassini Deep
+(Saturn), London Heathrow (landed), Proxima b, TRAPPIST-1e.
 
 ## Controls
 
@@ -187,14 +223,22 @@ NAVIGATION
   O            auto-align to target
   B            quantum travel / fold jump to the target
   Tab          system map ( + / - zoom, Y re-centre )
+DOCKING & WALKING
+  G            near a station: request docking, then docking computer on/off;
+               while docked: undock
+  Y            leave the pilot seat
+ON FOOT
+  W A S D      walk                 mouse / arrows / IJKL   look
+  Shift or V   run                  Space jump     C crouch
+  E            use: doors, seats, pilot seat, consoles, fleet terminal, tram
 SHIP SYSTEMS
   Z / F4       systems console (Tab / 1-6 pages, ↑↓ select, ←→ adjust,
                Enter toggle; flight keys keep working while it is open)
 VIEW & TIME
   C            camera: cockpit / chase / orbit
   + / -        field of view
-  G            render mode
-  /            pixel density (2×2 / 2×3 / 2×4 / 1×2 per cell)
+  F3           render mode (character cells)
+  /            window: pixels or cells; terminal: pixel density
   ] / [        time warp,  0 real time,  P pause
   ; / F5       sound on / off
   Ctrl + - 0   window only: cell size;  F11 / Alt+Enter fullscreen

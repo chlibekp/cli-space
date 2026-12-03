@@ -714,14 +714,21 @@ var helpLines = []string{
 	"  O            auto-align nose to target",
 	"  B            engage quantum drive (or fold jump to another star)",
 	"  Tab          system map ( + / - zoom,  Y re-centre )",
+	"DOCKING & WALKING",
+	"  G            near a station: request docking / docking computer on-off",
+	"               while docked: undock",
+	"  Y            leave the pilot seat and walk around (E on a seat to sit)",
+	"  On foot      WASD walk, mouse or arrows/IJKL look, Shift (V) run,",
+	"               Space jump, C crouch, E use doors, consoles, trams, terminals",
+	"               Fleet terminals at the gates call any of your ships",
 	"SHIP SYSTEMS",
 	"  Z / F4       systems console: power, propulsion, thermal, quantum, nav",
 	"               (Tab or 1-6 page, ↑↓ select, ←→ adjust, Enter toggle)",
 	"VIEW & TIME",
 	"  C            camera: cockpit / chase / orbit",
 	"  + / -        zoom (field of view)",
-	"  G            render mode: truecolor / 256 colors / ASCII / mono",
-	"  /            pixel density: 2×2, 2×3, 2×4 or 1×2 pixels per cell",
+	"  F3           render mode: truecolor / 256 colors / ASCII / mono",
+	"  /            window: full pixels or character cells; terminal: pixel density",
 	"  ] / [        time warp faster / slower,  0  real time,  P pause",
 	"  ; / F5       sound on / off",
 	"  Ctrl + - 0   window only: cell size;  F11 / Alt+Enter fullscreen",
@@ -778,7 +785,7 @@ func (g *Game) drawTitleUI() {
 		ov.Text((W-9)/2, y, "CLI SPACE", cHUD)
 		y += 2
 	}
-	sub := "A real-scale universe in your terminal"
+	sub := "A real-scale universe, from cockpit to concourse"
 	ov.Text((W-len(sub))/2, y, sub, cDim)
 	spec := ShipSpecs[g.TitleShip]
 	lines := []string{
@@ -821,6 +828,6 @@ func (g *Game) drawTitleUI() {
 		}
 		ov.Text(x0+2, ly+i, truncate(pre+sl.Name+" — "+sl.Desc, w+1), c)
 	}
-	hint := "←→ ship   ↑↓ location   Enter launch   G render mode   Esc quit"
+	hint := "←→ ship   ↑↓ location   Enter launch   / display   Esc quit"
 	ov.Text((W-len([]rune(hint)))/2, H-1, hint, cDim)
 }
