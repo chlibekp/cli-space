@@ -1,0 +1,1331 @@
+package main
+
+import "math"
+
+// ---------------------------------------------------------------------------
+// Near-ground Earth.
+//
+// Below a few hundred km the 20 km/pixel satellite image is refined by a
+// procedural land cover: cities grow out of the real city list (density falls
+// off from each centre), with districts, parks, industry, rivers, a street grid
+// with traffic and street lights, and farmland and forest outside. Below
+// ~3 km the same layout is ray traced in 3D: buildings with windows (lit at
+// night), trees, sun shadows, the ship's own shadow and its landing lamp.
+//
+// Pattern coordinates (X, Y) are metres on a local map projection: x along
+// the parallel scaled by the cosine of a 10° reference latitude, y along the
+// meridian, rotated per city so street grids are not all north-south.
+
+const (
+	gB      = 120.0  // city block pitch (m)
+	g3DAlt  = 3000.0 // camera height below which the city is traced in 3D
+	gEarthR = 6371000.0
+)
+
+// land use
+const (
+	luRural uint8 = iota
+	luForest
+	luPark
+	luSuburb
+	luMid
+	luDense
+	luIndustrial
+)
+
+type gBlk struct {
+	kind   uint8
+	nx, ny uint8
+	court  bool
+	river  bool
+	glass  bool
+	tower  int8
+	h, th  float32 // typical height, tower height (m)
+	maxH   float32
+	u      float32
+	seed   uint32
+}
+
+type gCity struct {
+	lat, lon, r, rot float64
+}
+
+// PlayerInfo lets the renderer cast the player's shadow and landing lamp.
+type PlayerInfo struct {
+	On   bool
+	M    *Mesh
+	Pos  Vec3 // camera relative, km
+	Q    Quat
+	Lamp float64 // landing lamp 0..1
+}
+
+type groundCtx struct {
+	b              *Body
+	G              Vec3 // camera ground point relative to the centre (world, km)
+	E, N, U        Vec3
+	hc             float64 // camera height above the ellipsoid (m)
+	camLat, camLon float64
+	ref            float64 // reference latitude of the projection band
+	rot, cr, sr    float64
+	sx             float64
+	X0, Y0         float64
+	on3D           bool
+	maxT           float64
+	L              Vec3 // world sun direction
+	lX, lY, lH     float64
+	sunC, skyC     Col
+	night          float64
+	exposure       float64
+	t              float64
+	cities         []gCity
+	lampCol        Col
+	player         PlayerInfo
+	shipR          float64
+	lampPos        Vec3
+	lampDir        Vec3
+	lampK          float64
+	cloudSh        float64
+	pixAng         float64
+
+	ci0, cj0, cn int
+	blk          []gBlk
+	cacheKey     [3]float64
+}
+
+// curGround is the near-ground context of the current frame (nil when far).
+var curGround *groundCtx
+
+func regionRef(lat float64) float64 { return math.Round(lat/10) * 10 }
+
+func (gc *groundCtx) xy(lat, lon, ref, rot float64) (float64, float64) {
+	x := gEarthR * math.Cos(ref*deg) * lon * deg
+	y := gEarthR * lat * deg
+	c, s := math.Cos(rot), math.Sin(rot)
+	return c*x - s*y, s*x + c*y
+}
+
+// setupGround prepares the frame's near-ground context for Earth.
+func (r *Renderer) setupGround(bc *bodyCtx) {
+	b := bc.b
+	camW := bc.c.Neg()
+	alt := camW.Len() - b.SurfaceRadius(camW)
+	if b.Surf != SEarth || alt > 600 {
+		return
+	}
+	gc := r.gcPrev
+	if gc == nil {
+		gc = &groundCtx{}
+		r.gcPrev = gc
+	}
+	gc.b = b
+	gc.t = r.T
+	gc.exposure = r.Exposure
+	gc.pixAng = r.pixAng
+	up := camW.Norm()
+	gc.G = up.Mul(b.SurfaceRadius(camW))
+	gc.hc = alt * 1000
+	nL := b.WorldToLocal(up)
+	gc.camLat, gc.camLon = latLonOf(nL)
+	east := b.LocalToWorld(Vec3{-math.Sin(gc.camLon * deg), math.Cos(gc.camLon * deg), 0}).Norm()
+	gc.U = up
+	gc.E = east
+	gc.N = up.Cross(east).Norm()
+	gc.ref = regionRef(gc.camLat)
+	gc.sx = math.Cos(gc.ref*deg) / math.Max(math.Cos(gc.camLat*deg), 0.01)
+
+	// nearby cities (urban density kernels and street-grid rotation)
+	gc.cities = gc.cities[:0]
+	cl := math.Cos(gc.camLat * deg)
+	for _, c := range Cities {
+		dy := (c.Lat - gc.camLat) * 111.195
+		dx := angWrap(c.Lon-gc.camLon) * 111.195 * cl
+		if dx*dx+dy*dy < 900*900 {
+			rot := (hashf(hash3(int(c.Lat*100), int(c.Lon*100), 77)) - 0.5) * 50 * deg
+			gc.cities = append(gc.cities, gCity{c.Lat, c.Lon, 5*math.Sqrt(c.Pop) + 3, rot})
+		}
+	}
+	gc.rot = gc.zoneRot(gc.camLat, gc.camLon)
+	gc.cr, gc.sr = math.Cos(gc.rot), math.Sin(gc.rot)
+	gc.X0, gc.Y0 = gc.xy(gc.camLat, gc.camLon, gc.ref, gc.rot)
+
+	// light at the ground
+	gc.L = bc.L
+	le, ln, lu := gc.L.Dot(gc.E), gc.L.Dot(gc.N), gc.L.Dot(gc.U)
+	gc.lX = gc.cr*gc.sx*le - gc.sr*ln
+	gc.lY = gc.sr*gc.sx*le + gc.cr*ln
+	gc.lH = lu
+	gS := Vec3{gc.G.Dot(b.AX), gc.G.Dot(b.AY), gc.G.Dot(b.AZ) * bc.k}
+	direct := bc.sunCol
+	if bc.atmo != nil {
+		odR, odM, sh := r.lightDepth(bc, gS.Mul(1.0000005), bc.LS)
+		if sh {
+			direct = Col{}
+		} else {
+			a := bc.atmo
+			direct = direct.MulC(CV(expV(a.BetaR.Mul(-odR).Add(V(1, 1, 1).Mul(-a.BetaM * 1.1 * odM)))))
+		}
+	}
+	shadow := r.eclipse(bc, gS, gc.U)
+	horizon := smoothstep(-0.03, 0.04, lu)
+	gc.sunC = direct.Mul(shadow * horizon)
+	gc.skyC = bc.sunCol.MulC(RGB(0.72, 0.86, 1.15)).Mul(0.3 * smoothstep(-0.2, 0.25, lu) * math.Max(shadow, 0.3))
+	gc.night = smoothstep(0.06, -0.1, lu)
+	gc.cloudSh = 1
+	if bc.clouds && lu > 0 {
+		gc.cloudSh = 1 - 0.6*cloudDensity(b, nL, 0.001, r.T)
+	}
+	h := hash3(int(gc.camLat), int(gc.camLon), 5)
+	if hashf(h) < 0.55 {
+		gc.lampCol = RGB(1.0, 0.62, 0.28) // sodium
+	} else {
+		gc.lampCol = RGB(0.95, 0.9, 0.8) // LED
+	}
+
+	// the player's ship: shadow and landing lamp
+	gc.player = r.Player
+	gc.lampK = 0
+	if gc.player.On && gc.player.M != nil {
+		gc.shipR = gc.player.M.Radius * 0.001 * 1.05
+		Lm := gc.player.M.Radius * 0.001
+		gc.lampPos = gc.player.Pos.Add(gc.player.Q.Rotate(V(0, Lm*0.45, -Lm*0.12)))
+		gc.lampDir = gc.player.Q.Rotate(V(0, 0.45, -1).Norm())
+		gc.lampK = gc.player.Lamp
+		if dbgFlags["nolamp"] {
+			gc.lampK = 0
+		}
+	}
+
+	// trace in 3D only while buildings are a few pixels or more; beyond, the
+	// block averages of the 2D cover take over
+	gc.maxT = clamp(16/r.pixAng, 900, 7000)
+	gc.on3D = gc.hc < math.Min(g3DAlt, gc.maxT*0.85)
+	if gc.on3D {
+		gc.buildCache()
+	}
+	curGround = gc
+}
+
+// zoneRot is the street-grid rotation of the nearest city (0 in open country).
+func (gc *groundCtx) zoneRot(lat, lon float64) float64 {
+	best, rot := 80.0*80.0, 0.0
+	cl := math.Cos(lat * deg)
+	for i := range gc.cities {
+		c := &gc.cities[i]
+		dy := (lat - c.lat) * 111.195
+		dx := angWrap(lon-c.lon) * 111.195 * cl
+		if d := dx*dx + dy*dy; d < best {
+			best, rot = d, c.rot
+		}
+	}
+	return rot
+}
+
+// urban density at a place: real cities plus the night-light texture, broken
+// into districts by noise. ~1 is a dense centre, 0.3 suburbs, <0.1 country.
+func (gc *groundCtx) urban(lat, lon, X, Y, texDens float64) float64 {
+	u := texDens * 0.75
+	cl := math.Cos(lat * deg)
+	for i := range gc.cities {
+		c := &gc.cities[i]
+		dy := (lat - c.lat) * 111.195
+		dx := angWrap(lon-c.lon) * 111.195 * cl
+		d2 := (dx*dx + dy*dy) / (c.r * c.r)
+		if d2 < 14 {
+			u = math.Max(u, 1.18*math.Exp(-math.Pow(d2, 0.7)))
+		}
+	}
+	n := FBM(V(X/3200, Y/3200, 7.7), 3, 2, 0.5)
+	u = u*(0.78+0.75*n) + 0.05*n
+	return clamp(u, 0, 1.3)
+}
+
+func riverVal(X, Y float64) float64 {
+	return math.Abs(FBM(V(X/16000, Y/16000, 1.7), 3, 2, 0.5)) - 0.0065
+}
+
+func streetW(k int) float64 {
+	if k%5 == 0 {
+		return 30
+	}
+	return 16
+}
+
+func makeBlock(i, j int, u, X, Y float64, river bool) gBlk {
+	h := hash3(i, j, 91)
+	b := gBlk{u: float32(u), seed: h, tower: -1}
+	r1 := hashf(h >> 3)
+	switch {
+	case u > 0.12 && Noise3(X/650, Y/650, 3.3) > 0.4:
+		b.kind = luPark
+	case u > 0.25 && u < 0.95 && Noise3(X/1600, Y/1600, 8.8) > 0.42:
+		b.kind = luIndustrial
+	case u > 0.8:
+		b.kind = luDense
+	case u > 0.48:
+		b.kind = luMid
+	case u > 0.17:
+		b.kind = luSuburb
+	case FBM(V(X/2600, Y/2600, 4.4), 3, 2, 0.5) > 0.22:
+		b.kind = luForest
+	case u > 0.06 && r1 < (u-0.06)*4:
+		b.kind = luSuburb
+	default:
+		b.kind = luRural
+	}
+	switch b.kind {
+	case luDense:
+		b.nx, b.ny = 4, 4
+		b.h = float32(15 + 20*r1 + 30*clamp(u-0.95, 0, 0.35))
+		b.court = hashf(h>>7) < 0.65
+		b.glass = hashf(h>>9) < 0.1
+		if Noise3(X/2400, Y/2400, 5.5) > 0.15 && hashf(h>>11) < 0.5 {
+			b.tower = int8((h >> 13) % 16)
+			b.th = float32(60 + 200*math.Pow(hashf(h>>17), 1.6)*clamp(u, 0, 1.2))
+			b.glass = true
+		}
+	case luMid:
+		b.nx, b.ny = 4, 3
+		b.h = float32(9 + 10*r1)
+		b.court = hashf(h>>7) < 0.4
+		b.glass = hashf(h>>9) < 0.08
+	case luSuburb:
+		b.nx, b.ny = 6, 2
+		b.h = float32(5.5 + 2.5*r1)
+	case luIndustrial:
+		b.nx, b.ny = 2, 2
+		b.h = float32(8 + 8*r1)
+	case luRural:
+		if hashf(h>>5) < 0.035 {
+			b.nx, b.ny = 1, 1
+			b.h = 7
+		}
+	}
+	b.maxH = b.h * 1.3
+	if b.tower >= 0 {
+		b.maxH = float32(math.Max(float64(b.maxH), float64(b.th)))
+	}
+	switch b.kind {
+	case luSuburb, luPark:
+		b.maxH = float32(math.Max(float64(b.maxH), 15))
+	case luForest:
+		b.maxH = 19
+	}
+	if river {
+		b.river = riverVal(X+gB/2, Y+gB/2) < 0.02
+	}
+	return b
+}
+
+func (gc *groundCtx) buildCache() {
+	ci := int(math.Floor(gc.X0 / gB))
+	cj := int(math.Floor(gc.Y0 / gB))
+	n := int(gc.maxT/gB) + 3
+	key := [3]float64{gc.rot, gc.ref, float64(n)}
+	if gc.blk != nil && key == gc.cacheKey && absI(ci-gc.ci0) < n/3 && absI(cj-gc.cj0) < n/3 && gc.cn >= n {
+		return
+	}
+	n += n / 3
+	gc.ci0, gc.cj0, gc.cn = ci, cj, n
+	gc.cacheKey = key
+	size := 2*n + 1
+	if cap(gc.blk) < size*size {
+		gc.blk = make([]gBlk, size*size)
+	}
+	gc.blk = gc.blk[:size*size]
+	texD := func(lat, lon float64) float64 {
+		u, v := latLonUV(lat, lon)
+		return clamp(earthLights.Sample(u, v)/1.4, 0, 1)
+	}
+	cR, sR := math.Cos(-gc.rot), math.Sin(-gc.rot)
+	clRef := math.Cos(gc.ref * deg)
+	for jj := 0; jj < size; jj++ {
+		for ii := 0; ii < size; ii++ {
+			i, j := ci-n+ii, cj-n+jj
+			X, Y := (float64(i)+0.5)*gB, (float64(j)+0.5)*gB
+			x := cR*X - sR*Y
+			y := sR*X + cR*Y
+			lat := y / gEarthR / deg
+			lon := x / (gEarthR * clRef) / deg
+			u := gc.urban(lat, lon, X, Y, texD(lat, lon))
+			uu, vv := latLonUV(lat, lon)
+			if earthLand.Sample(uu, vv) < 0.5 {
+				u = 0
+			}
+			gc.blk[jj*size+ii] = makeBlock(i, j, u, X, Y, true)
+		}
+	}
+}
+
+func (gc *groundCtx) block(i, j int) *gBlk {
+	ii, jj := i-gc.ci0+gc.cn, j-gc.cj0+gc.cn
+	size := 2*gc.cn + 1
+	if ii < 0 || jj < 0 || ii >= size || jj >= size {
+		return nil
+	}
+	return &gc.blk[jj*size+ii]
+}
+
+// ---------------------------------------------------------------------------
+// ray tracing
+
+type gRay struct {
+	ox, oy, oh    float64
+	vx, vy, vh    float64
+	ivx, ivy, ivh float64
+	kap           float64 // curvature: height gain per t²
+}
+
+type gHit struct {
+	t              float64
+	kind           uint8 // 1 building, 2 tree, 3 ground
+	face           int8  // 0 x-wall, 1 y-wall, 2 roof
+	sign           float64
+	x0, y0, x1, y1 float64
+	h              float64
+	seed           uint32
+	glass          bool
+	cx, cy, cz, rr float64
+	blk            *gBlk
+	bi, bj         int
+	X, Y, H        float64
+	occl           float64
+}
+
+func inv(v float64) float64 {
+	if math.Abs(v) < 1e-12 {
+		v = 1e-12
+	}
+	return 1 / v
+}
+
+func (ry *gRay) set(vx, vy, vh float64) {
+	ry.vx, ry.vy, ry.vh = vx, vy, vh
+	ry.ivx, ry.ivy, ry.ivh = inv(vx), inv(vy), inv(vh)
+}
+
+// box returns the entry distance and face of an axis-aligned box [x0,x1]×[y0,y1]×[0,h].
+func (ry *gRay) box(oh, x0, y0, x1, y1, h float64) (float64, int8, bool) {
+	tx0, tx1 := (x0-ry.ox)*ry.ivx, (x1-ry.ox)*ry.ivx
+	if tx0 > tx1 {
+		tx0, tx1 = tx1, tx0
+	}
+	ty0, ty1 := (y0-ry.oy)*ry.ivy, (y1-ry.oy)*ry.ivy
+	if ty0 > ty1 {
+		ty0, ty1 = ty1, ty0
+	}
+	th0, th1 := (0-oh)*ry.ivh, (h-oh)*ry.ivh
+	if th0 > th1 {
+		th0, th1 = th1, th0
+	}
+	tn, f := tx0, int8(0)
+	if ty0 > tn {
+		tn, f = ty0, 1
+	}
+	if th0 > tn {
+		tn, f = th0, 2
+	}
+	tf := math.Min(tx1, math.Min(ty1, th1))
+	if tn > tf || tf < 0 {
+		return 0, 0, false
+	}
+	return tn, f, true
+}
+
+func (ry *gRay) sphere(oh, cx, cy, cz, r float64) (float64, bool) {
+	ox, oy, oz := ry.ox-cx, ry.oy-cy, oh-cz
+	a := ry.vx*ry.vx + ry.vy*ry.vy + ry.vh*ry.vh
+	b := ox*ry.vx + oy*ry.vy + oz*ry.vh
+	c := ox*ox + oy*oy + oz*oz - r*r
+	disc := b*b - a*c
+	if disc < 0 {
+		return 0, false
+	}
+	t := (-b - math.Sqrt(disc)) / a
+	if t < 0 {
+		t = (-b + math.Sqrt(disc)) / a
+		if t < 0 {
+			return 0, false
+		}
+	}
+	return t, true
+}
+
+// interior returns the block's buildable area in block-local metres.
+func blockInterior(i, j int, bk *gBlk) (x0, y0, x1, y1 float64) {
+	if bk.kind >= luPark {
+		return streetW(i) / 2, streetW(j) / 2, gB - streetW(i+1)/2, gB - streetW(j+1)/2
+	}
+	return 0, 0, gB, gB
+}
+
+// hitBlock finds the nearest object of a block hit by the ray (block-local
+// coordinates are handled internally). With any=true it returns as soon as
+// something blocks the ray (shadow rays).
+func (gc *groundCtx) hitBlock(i, j int, bk *gBlk, ry *gRay, oh, tmax float64, any bool, h *gHit) bool {
+	bx, by := float64(i)*gB, float64(j)*gB
+	best := tmax
+	found := false
+	if bk.nx > 0 {
+		ix0, iy0, ix1, iy1 := blockInterior(i, j, bk)
+		sw := 3.0
+		if bk.kind == luRural {
+			sw = 0
+		}
+		ix0 += sw
+		iy0 += sw
+		ix1 -= sw
+		iy1 -= sw
+		lw := (ix1 - ix0) / float64(bk.nx)
+		lh := (iy1 - iy0) / float64(bk.ny)
+		for b := 0; b < int(bk.ny); b++ {
+			for a := 0; a < int(bk.nx); a++ {
+				idx := b*int(bk.nx) + a
+				ls := hash3(i*8+a, j*8+b, 17)
+				var x0, y0, x1, y1, ht float64
+				lx0, ly0 := bx+ix0+float64(a)*lw, by+iy0+float64(b)*lh
+				switch bk.kind {
+				case luDense, luMid:
+					if bk.court && a > 0 && b > 0 && a < int(bk.nx)-1 && b < int(bk.ny)-1 && int(bk.tower) != idx {
+						continue
+					}
+					in := 0.4
+					if bk.kind == luMid {
+						in = 1 + 2.5*hashf(ls>>4)
+					}
+					x0, y0, x1, y1 = lx0+in, ly0+in, lx0+lw-in, ly0+lh-in
+					ht = float64(bk.h) * (0.75 + 0.5*hashf(ls))
+					if int(bk.tower) == idx {
+						ht = float64(bk.th)
+						x0, y0, x1, y1 = lx0+2, ly0+2, lx0+lw-2, ly0+lh-2
+					}
+				case luSuburb:
+					if hashf(ls>>6) < 0.12 {
+						continue
+					}
+					hw := 4 + 2*hashf(ls>>3)
+					hd := 8 + 3*hashf(ls>>8)
+					cx := lx0 + lw/2 + (hashf(ls>>11)-0.5)*(lw-2*hw-2)
+					if b == 0 {
+						y0 = ly0 + 6
+						y1 = y0 + hd
+					} else {
+						y1 = ly0 + lh - 6
+						y0 = y1 - hd
+					}
+					x0, x1 = cx-hw, cx+hw
+					ht = float64(bk.h) * (0.85 + 0.3*hashf(ls))
+				case luIndustrial:
+					in := 4.0
+					x0, y0, x1, y1 = lx0+in, ly0+in, lx0+lw-in, ly0+lh-in
+					ht = float64(bk.h) * (0.8 + 0.4*hashf(ls))
+				case luRural:
+					cx, cy := bx+gB/2+(hashf(ls)-0.5)*60, by+gB/2+(hashf(ls>>5)-0.5)*60
+					x0, y0, x1, y1 = cx-7, cy-5, cx+7, cy+5
+					ht = 7
+				default:
+					continue
+				}
+				if bk.river && riverVal((x0+x1)/2, (y0+y1)/2) < 0.002 {
+					continue
+				}
+				t, f, ok := ry.box(oh, x0, y0, x1, y1, ht)
+				if !ok || t >= best {
+					continue
+				}
+				if any {
+					h.occl = 1
+					return true
+				}
+				best, found = t, true
+				h.t, h.kind, h.face = t, 1, f
+				h.x0, h.y0, h.x1, h.y1, h.h = x0, y0, x1, y1, ht
+				h.seed = ls ^ bk.seed
+				h.glass = bk.glass && (bk.kind == luDense || int(bk.tower) == idx)
+			}
+		}
+	}
+	// trees
+	var nt, gx, gy int
+	var spacing float64
+	switch bk.kind {
+	case luPark:
+		nt, spacing = 6, gB/6
+	case luForest:
+		nt, spacing = 9, gB/9
+	case luSuburb:
+		nt, spacing = 6, gB/6
+	}
+	gx, gy = nt, nt
+	if bk.kind == luSuburb {
+		gy = 2
+	}
+	for b := 0; b < gy; b++ {
+		for a := 0; a < gx; a++ {
+			th := hash3(i*16+a, j*16+b, 29)
+			var cx, cy, cz, rr float64
+			switch bk.kind {
+			case luPark:
+				if hashf(th) > 0.5 {
+					continue
+				}
+				cx = bx + (float64(a)+0.2+0.6*hashf(th>>4))*spacing
+				cy = by + (float64(b)+0.2+0.6*hashf(th>>8))*spacing
+				rr = 3 + 3*hashf(th>>12)
+			case luForest:
+				if hashf(th) > 0.85 {
+					continue
+				}
+				cx = bx + (float64(a)+0.15+0.7*hashf(th>>4))*spacing
+				cy = by + (float64(b)+0.15+0.7*hashf(th>>8))*spacing
+				rr = 3.5 + 3*hashf(th>>12)
+			case luSuburb:
+				if hashf(th) > 0.7 {
+					continue
+				}
+				ix0, iy0, _, iy1 := blockInterior(i, j, bk)
+				lw := (gB - streetW(i)/2 - streetW(i+1)/2 - 6) / 6
+				cx = bx + ix0 + 3 + (float64(a)+0.25+0.5*hashf(th>>4))*lw
+				if b == 0 {
+					cy = by + (iy0+iy1)/2 - 6 - 6*hashf(th>>8)
+				} else {
+					cy = by + (iy0+iy1)/2 + 6 + 6*hashf(th>>8)
+				}
+				rr = 2.5 + 2.5*hashf(th>>12)
+			}
+			cz = rr + 1.5 + 3*hashf(th>>16)
+			if bk.river && riverVal(cx, cy) < 0.002 {
+				continue
+			}
+			t, ok := ry.sphere(oh, cx, cy, cz, rr)
+			if !ok || t >= best {
+				continue
+			}
+			if any {
+				h.occl = math.Max(h.occl, 0.8)
+				if h.occl >= 0.8 {
+					return true
+				}
+				continue
+			}
+			best, found = t, true
+			h.t, h.kind = t, 2
+			h.cx, h.cy, h.cz, h.rr = cx, cy, cz, rr
+			h.seed = th
+		}
+	}
+	if found {
+		h.blk, h.bi, h.bj = bk, i, j
+	}
+	return found
+}
+
+// march walks the block grid along the ray between t0 and t1.
+func (gc *groundCtx) march(ry *gRay, t0, t1 float64, any bool, h *gHit) bool {
+	if t1 <= t0 {
+		return false
+	}
+	X := ry.ox + ry.vx*t0
+	Y := ry.oy + ry.vy*t0
+	i := int(math.Floor(X / gB))
+	j := int(math.Floor(Y / gB))
+	si, sj := 1, 1
+	if ry.vx < 0 {
+		si = -1
+	}
+	if ry.vy < 0 {
+		sj = -1
+	}
+	nextB := func(c int, s int, o, v float64) float64 {
+		edge := float64(c) * gB
+		if s > 0 {
+			edge += gB
+		}
+		return (edge - o) / v
+	}
+	tmx := math.Inf(1)
+	if math.Abs(ry.vx) > 1e-12 {
+		tmx = nextB(i, si, ry.ox, ry.vx)
+	}
+	tmy := math.Inf(1)
+	if math.Abs(ry.vy) > 1e-12 {
+		tmy = nextB(j, sj, ry.oy, ry.vy)
+	}
+	dtx := gB * math.Abs(ry.ivx)
+	dty := gB * math.Abs(ry.ivy)
+	t := t0
+	for steps := 0; steps < 400 && t < t1; steps++ {
+		tn := math.Min(math.Min(tmx, tmy), t1)
+		if bk := gc.block(i, j); bk != nil && bk.maxH > 0 {
+			tm := (t + tn) / 2
+			oh := ry.oh + ry.kap*tm*tm
+			hin := oh + ry.vh*t
+			hout := oh + ry.vh*tn
+			if math.Min(hin, hout) < float64(bk.maxH) {
+				if gc.hitBlock(i, j, bk, ry, oh, t1, any, h) && (!any || h.occl >= 0.8) {
+					return true
+				}
+			}
+		} else if bk == nil {
+			return false
+		}
+		if tmx < tmy {
+			i += si
+			t = tmx
+			tmx += dtx
+		} else {
+			j += sj
+			t = tmy
+			tmy += dty
+		}
+	}
+	return false
+}
+
+// trace casts a camera ray (world direction d) into the near-ground scene.
+// tg is the ground distance in metres (Inf when the ray misses the planet).
+func (gc *groundCtx) trace(d Vec3, tg float64, h *gHit) bool {
+	de, dn, du := d.Dot(gc.E), d.Dot(gc.N), d.Dot(gc.U)
+	var ry gRay
+	ry.ox, ry.oy, ry.oh = gc.X0, gc.Y0, gc.hc
+	ry.set(gc.cr*gc.sx*de-gc.sr*dn, gc.sr*gc.sx*de+gc.cr*dn, du)
+	ry.kap = (1 - du*du) / (2 * gEarthR)
+	top := 300.0
+	t0 := 0.0
+	if gc.hc > top {
+		if du >= 0 {
+			return false
+		}
+		t0 = (gc.hc - top) / -du
+	}
+	t1 := math.Min(tg, gc.maxT)
+	if du > 0 {
+		t1 = math.Min(t1, (top-gc.hc)/du)
+	}
+	if t0 < t1 && gc.march(&ry, t0, t1, false, h) {
+		h.X = ry.ox + ry.vx*h.t
+		h.Y = ry.oy + ry.vy*h.t
+		h.H = gc.hc + ry.vh*h.t + ry.kap*h.t*h.t
+		return true
+	}
+	if tg <= gc.maxT {
+		h.t, h.kind = tg, 3
+		h.X = ry.ox + ry.vx*tg
+		h.Y = ry.oy + ry.vy*tg
+		h.H = 0
+		i, j := int(math.Floor(h.X/gB)), int(math.Floor(h.Y/gB))
+		h.blk, h.bi, h.bj = gc.block(i, j), i, j
+		return true
+	}
+	return false
+}
+
+// sunOcclusion traces towards the sun from a point (pattern coordinates).
+func (gc *groundCtx) sunOcclusion(X, Y, H float64) float64 {
+	if gc.lH <= 0.005 {
+		return 1
+	}
+	var ry gRay
+	ry.ox, ry.oy, ry.oh = X, Y, H+0.05
+	ry.set(gc.lX, gc.lY, gc.lH)
+	tmax := math.Min(600, (300-H)/gc.lH)
+	var h gHit
+	if gc.march(&ry, 0.06, tmax, true, &h) {
+		return h.occl
+	}
+	return h.occl
+}
+
+// shipShadow tests the sun ray from p (camera-relative km) against the ship mesh.
+func (gc *groundCtx) shipShadow(p Vec3) float64 {
+	pl := gc.player
+	if !pl.On || pl.M == nil {
+		return 1
+	}
+	v := pl.Pos.Sub(p)
+	s := v.Dot(gc.L)
+	if s <= 0 || v.Sub(gc.L.Mul(s)).Len2() > gc.shipR*gc.shipR {
+		return 1
+	}
+	iq := pl.Q.Conj()
+	o := iq.Rotate(p.Sub(pl.Pos)).Mul(1000)
+	dd := iq.Rotate(gc.L)
+	for k := range pl.M.Tris {
+		t := &pl.M.Tris[k]
+		if rayTri(o, dd, t.A, t.B, t.C) {
+			return 0.12
+		}
+	}
+	return 1
+}
+
+func rayTri(o, d, a, b, c Vec3) bool {
+	e1, e2 := b.Sub(a), c.Sub(a)
+	p := d.Cross(e2)
+	det := e1.Dot(p)
+	if math.Abs(det) < 1e-12 {
+		return false
+	}
+	id := 1 / det
+	tv := o.Sub(a)
+	u := tv.Dot(p) * id
+	if u < 0 || u > 1 {
+		return false
+	}
+	q := tv.Cross(e1)
+	v := d.Dot(q) * id
+	if v < 0 || u+v > 1 {
+		return false
+	}
+	return e2.Dot(q)*id > 0
+}
+
+// ---------------------------------------------------------------------------
+// surfaces
+
+type gSurf struct {
+	alb   Col
+	spec  float64
+	emit  Col
+	pool  float64 // street-lamp illumination
+	water bool
+}
+
+var (
+	roofCols = []Col{RGB(0.13, 0.13, 0.14), RGB(0.19, 0.19, 0.2), RGB(0.26, 0.25, 0.24), RGB(0.28, 0.14, 0.09), RGB(0.11, 0.12, 0.14), RGB(0.32, 0.31, 0.3), RGB(0.22, 0.17, 0.14)}
+	wallCols = []Col{RGB(0.36, 0.35, 0.33), RGB(0.33, 0.18, 0.12), RGB(0.46, 0.4, 0.3), RGB(0.55, 0.53, 0.5), RGB(0.28, 0.28, 0.3), RGB(0.5, 0.44, 0.36)}
+	carCols  = []Col{RGB(0.6, 0.6, 0.62), RGB(0.05, 0.05, 0.06), RGB(0.5, 0.06, 0.05), RGB(0.08, 0.12, 0.3), RGB(0.7, 0.7, 0.7), RGB(0.25, 0.25, 0.27)}
+)
+
+// surf gives the ground cover at pattern coordinates (X, Y). fpm is the pixel
+// footprint in metres (for filtering); night 0..1.
+func (gc *groundCtx) surf(X, Y, fpm, night float64, bk *gBlk, i, j int, base Col) gSurf {
+	return gc.surfLOD(X, Y, fpm, night, bk, i, j, base, false)
+}
+
+// surfLOD is surf with the option to force the block-average look (used when
+// fading the 3D view into the flat ground) while still filtering the streets
+// with the real pixel footprint.
+func (gc *groundCtx) surfLOD(X, Y, fpm, night float64, bk *gBlk, i, j int, base Col, avgLook bool) (s gSurf) {
+	lx, ly := X-float64(i)*gB, Y-float64(j)*gB
+	detail := smoothstep(60, 12, fpm)
+	if bk.kind >= luPark && (fpm > 14 || avgLook) {
+		// blocks smaller than a few pixels: use the block's average look
+		fl := smoothstep(14, 40, fpm)
+		if avgLook {
+			fl = 1
+		}
+		// streets as box-filtered lines so the grid stays visible from altitude
+		cov := 0.0
+		{
+			dx, hx := lx, streetW(i)/2
+			if gB-lx < dx {
+				dx, hx = gB-lx, streetW(i+1)/2
+			}
+			dy, hy := ly, streetW(j)/2
+			if gB-ly < dy {
+				dy, hy = gB-ly, streetW(j+1)/2
+			}
+			// at grazing angles the footprint is stretched along the view
+			// direction (flat ground: distance = fpm/pixAng, cos = hc/distance)
+			fa := fpm
+			if gc.pixAng > 0 && gc.hc > 1 {
+				fa = fpm * clamp(fpm/(gc.pixAng*gc.hc), 1, 40)
+			}
+			fw := math.Min(fa, gB*0.8)
+			lc := func(d, hw float64) float64 {
+				return clamp((math.Min(d+fw/2, hw)-math.Max(d-fw/2, -hw))/fw, 0, 1)
+			}
+			cov = math.Max(lc(dx, hx), lc(dy, hy))
+			// once a pixel spans whole blocks, use the mean street coverage
+			if k := smoothstep(gB*0.4, gB*1.5, fa); k > 0 {
+				mx, my := (streetW(i)+streetW(i+1))/(2*gB), (streetW(j)+streetW(j+1))/(2*gB)
+				cov = mix(cov, 1-(1-mx)*(1-my), k)
+			}
+		}
+		avg := blockAvg(bk).Lerp(RGB(0.075, 0.075, 0.08), cov)
+		// the average street lighting is about half the lamp-centre level;
+		// districts differ, which reads as a carpet of lights from altitude
+		avgPool := cov * 0.45 * (0.6 + 0.8*hashf(bk.seed>>11))
+		var avgEmit Col
+		if night > 0 {
+			avgEmit = gc.lampCol.Mul(avgPool * night * 0.5)
+			if bk.kind >= luSuburb {
+				avgEmit = avgEmit.Add(RGB(1, 0.75, 0.5).Mul(0.025 * night * float64(bk.u)))
+			}
+		}
+		if fl >= 1 {
+			s.alb = avg
+			s.pool = avgPool
+			s.emit = avgEmit
+			gc.water(X, Y, bk, &s, cov > 0.5)
+			return s
+		}
+		defer func() {
+			s.alb = s.alb.Lerp(avg, fl)
+			s.emit = s.emit.Lerp(avgEmit, fl)
+		}()
+	}
+	switch {
+	case bk.kind >= luPark:
+		wl, wr := streetW(i)/2, streetW(i+1)/2
+		wb, wt := streetW(j)/2, streetW(j+1)/2
+		inX := lx >= wl && lx <= gB-wr
+		inY := ly >= wb && ly <= gB-wt
+		if !inX || !inY {
+			s = gc.street(X, Y, lx, ly, fpm, night, i, j, inX, inY, bk)
+			break
+		}
+		ex := math.Min(lx-wl, gB-wr-lx)
+		ey := math.Min(ly-wb, gB-wt-ly)
+		edge := math.Min(ex, ey)
+		if edge < 3 && bk.kind != luPark {
+			// pavement, lit by the street lamps
+			s.alb = RGB(0.27, 0.26, 0.25)
+			s.pool = gc.lampPool(X, Y, lx, ly, i, j) * 0.8
+			break
+		}
+		switch bk.kind {
+		case luDense, luMid:
+			s.alb = RGB(0.2, 0.19, 0.18)
+			if hashf(bk.seed>>21) < 0.4 {
+				s.alb = RGB(0.07, 0.11, 0.05)
+			}
+			if detail < 1 {
+				// from above: roofs
+				ls := hash3(i*8+int(clamp((lx-wl-3)/((gB-wl-wr-6)/float64(bk.nx)), 0, float64(bk.nx)-1)), j*8+int(clamp((ly-wb-3)/((gB-wb-wt-6)/float64(bk.ny)), 0, float64(bk.ny)-1)), 17)
+				rc := roofCols[(ls^bk.seed)%uint32(len(roofCols))]
+				s.alb = s.alb.Lerp(rc, (1-detail)*0.85)
+			}
+		case luSuburb:
+			n := Noise3(X*0.15, Y*0.15, 2)
+			s.alb = RGB(0.07, 0.12, 0.04).Mul(1 + 0.3*n)
+			if detail < 1 {
+				s.alb = s.alb.Lerp(RGB(0.16, 0.12, 0.09), (1-detail)*0.35)
+			}
+		case luIndustrial:
+			s.alb = RGB(0.28, 0.27, 0.25)
+			if detail < 1 {
+				s.alb = s.alb.Lerp(RGB(0.4, 0.4, 0.39), (1-detail)*0.6)
+			}
+		case luPark:
+			n := Noise3(X*0.05, Y*0.05, 4)
+			s.alb = RGB(0.06, 0.12, 0.035).Mul(1 + 0.35*n)
+			// paths
+			p := math.Min(math.Abs(lx-ly), math.Abs(lx+ly-gB))
+			if p < 1.5 {
+				s.alb = RGB(0.3, 0.27, 0.22)
+			}
+			if detail < 1 {
+				s.alb = s.alb.Lerp(RGB(0.04, 0.09, 0.03), (1-detail)*0.5)
+			}
+		}
+	case bk.kind == luForest:
+		n := FBM(V(X*0.12, Y*0.12, 6), octFor(fpm*0.12, 1, 3), 2, 0.5)
+		s.alb = RGB(0.025, 0.06, 0.02).Mul(1 + 0.6*n)
+	default:
+		s = gc.fields(X, Y, fpm, base)
+	}
+	gc.water(X, Y, bk, &s, s.spec < 0)
+	if s.spec < 0 {
+		s.spec = 0
+	}
+	if night > 0 && s.pool > 0 {
+		s.emit = s.emit.Add(gc.lampCol.Mul(s.pool * night * 0.55))
+	}
+	return s
+}
+
+// lampPool: light from street lamps along the four streets of a block.
+func (gc *groundCtx) lampPool(X, Y, lx, ly float64, i, j int) float64 {
+	const sp = 34.0
+	p := 0.0
+	try := func(across, along float64) {
+		a := math.Mod(along, sp)
+		if a < 0 {
+			a += sp
+		}
+		d := math.Min(a, sp-a)
+		p = math.Max(p, math.Exp(-(across*across+d*d)/70))
+	}
+	try(lx-streetW(i)/2, Y)
+	try(gB-streetW(i+1)/2-lx, Y+11)
+	try(ly-streetW(j)/2, X+5)
+	try(gB-streetW(j+1)/2-ly, X+19)
+	return p
+}
+
+func (gc *groundCtx) street(X, Y, lx, ly, fpm, night float64, i, j int, inX, inY bool, bk *gBlk) gSurf {
+	var s gSurf
+	s.spec = -1 // marks a street (bridges over rivers)
+	n := Noise3(X*0.3, Y*0.3, 9)
+	s.alb = RGB(0.065, 0.065, 0.07).Mul(1 + 0.15*n)
+	// across/along coordinates of the street we are on
+	var a, hw, along float64
+	var line int
+	dir := 1.0
+	if !inX && inY || (!inX && !inY && math.Min(lx, gB-lx) < math.Min(ly, gB-ly)) {
+		if lx < gB/2 {
+			a, line = lx, i
+		} else {
+			a, line = lx-gB, i+1
+		}
+		along = Y
+	} else {
+		if ly < gB/2 {
+			a, line = ly, j
+		} else {
+			a, line = ly-gB, j+1
+		}
+		along = X
+		dir = -1
+	}
+	hw = streetW(line) / 2
+	inter := !inX && !inY
+	if !inter && fpm < 2 {
+		// dashed centre line
+		if math.Abs(a) < 0.15 && math.Mod(math.Abs(along), 9) < 4.5 {
+			s.alb = RGB(0.55, 0.55, 0.5)
+		}
+		if hw > 10 && math.Abs(math.Abs(a)-hw/2) < 0.1 && math.Mod(math.Abs(along)+3, 9) < 3 {
+			s.alb = RGB(0.45, 0.45, 0.42)
+		}
+	}
+	// street lamps
+	s.pool = math.Exp(-math.Pow(math.Abs(a)-hw+0.5, 2)/90) * 0.6
+	{
+		const sp = 34.0
+		m := math.Mod(along+float64(line)*7, sp)
+		if m < 0 {
+			m += sp
+		}
+		d := math.Min(m, sp-m)
+		da := math.Abs(a) - hw + 0.5
+		s.pool = math.Max(s.pool*0.4, math.Exp(-(da*da+d*d)/80))
+	}
+	// traffic
+	if !inter {
+		lanes := 1
+		if hw > 10 {
+			lanes = 2
+		}
+		dens := 0.25 + 0.35*clamp(float64(bk.u), 0, 1)
+		for k := 0; k < lanes; k++ {
+			for _, side := range [2]float64{-1, 1} {
+				lc := side * (float64(k) + 0.5) * hw / float64(lanes) * 0.9
+				if math.Abs(a-lc) > 1.0 {
+					continue
+				}
+				v := (9 + 5*float64(k)) * side * dir
+				pos := along - v*gc.t
+				const slot = 13.0
+				c := math.Floor(pos / slot)
+				ch := hash3(line, int(c), k*2+int(side+1)+101)
+				if hashf(ch) > dens {
+					continue
+				}
+				f := pos - c*slot
+				if f < 4 || f > 8.5 {
+					continue
+				}
+				// f increases towards the rear when moving in +along direction
+				front := f < 4.6
+				rear := f > 7.9
+				if v < 0 {
+					front, rear = rear, front
+				}
+				cc := carCols[(ch>>8)%uint32(len(carCols))]
+				w := smoothstep(4, 1, fpm)
+				s.alb = s.alb.Lerp(cc, w)
+				if night > 0.2 && w > 0 {
+					if front {
+						s.emit = RGB(1, 0.95, 0.85).Mul(1.6 * night * w)
+					} else if rear {
+						s.emit = RGB(1, 0.06, 0.03).Mul(1.1 * night * w)
+					}
+				}
+			}
+		}
+		if night > 0.2 && fpm > 1 && bk.kind >= luSuburb {
+			// unresolved traffic: a faint flow of head and tail lights
+			s.emit = s.emit.Add(RGB(1, 0.7, 0.5).Mul(0.12 * night * dens * smoothstep(1, 4, fpm) * smoothstep(0.6, 0.1, math.Abs(a)/hw)))
+		}
+	}
+	return s
+}
+
+// fields: farmland patchwork with hedgerows.
+func (gc *groundCtx) fields(X, Y, fpm float64, base Col) gSurf {
+	var s gSurf
+	bx, by := math.Floor(X/2400), math.Floor(Y/2400)
+	a := (hashf(hash3(int(bx), int(by), 7)) - 0.5) * 0.9
+	ca, sa := math.Cos(a), math.Sin(a)
+	fx := X*ca - Y*sa
+	fy := X*sa + Y*ca
+	fw, fh := 160+120*hashf(hash3(int(bx), int(by), 8)), 220+140*hashf(hash3(int(bx), int(by), 9))
+	cx, cy := math.Floor(fx/fw), math.Floor(fy/fh)
+	h := hash3(int(cx), int(cy), 3)
+	fv := hashf(h)
+	var c Col
+	switch {
+	case fv < 0.35:
+		c = RGB(0.09, 0.15, 0.05) // pasture
+	case fv < 0.55:
+		c = RGB(0.2, 0.2, 0.08) // ripening crop
+	case fv < 0.7:
+		c = RGB(0.3, 0.26, 0.14) // stubble
+	case fv < 0.82:
+		c = RGB(0.16, 0.11, 0.07) // ploughed
+	default:
+		c = RGB(0.12, 0.17, 0.06)
+	}
+	// blend with the satellite colour so regions keep their real hue
+	c = c.Lerp(base.Mul(1.1), 0.35)
+	if fpm < 6 {
+		// furrows
+		dir := float64(h>>9&1)*fx + float64(1-h>>9&1)*fy
+		c = c.Mul(1 + 0.12*math.Sin(dir*2.2)*smoothstep(6, 1, fpm))
+	}
+	// hedgerows and field tracks
+	ex := math.Min(fx-cx*fw, (cx+1)*fw-fx)
+	ey := math.Min(fy-cy*fh, (cy+1)*fh-fy)
+	hedge := smoothstep(4, 1.5, math.Min(ex, ey)) * smoothstep(80, 15, fpm)
+	if hashf(h>>13) < 0.75 {
+		c = c.Lerp(RGB(0.03, 0.07, 0.025), hedge)
+	}
+	s.alb = c.Mul(1 + 0.15*Noise3(X*0.01, Y*0.01, 3))
+	return s
+}
+
+// ---------------------------------------------------------------------------
+// shading of near hits
+
+func (r *Renderer) shadeNear(gc *groundCtx, d Vec3, h *gHit) Col {
+	t := h.t
+	fpm := t * r.pixAng
+	pW := d.Mul(t / 1000)
+	nX := gc.E.Mul(gc.cr * gc.sx).Sub(gc.N.Mul(gc.sr)).Norm()
+	nY := gc.E.Mul(gc.sr * gc.sx).Add(gc.N.Mul(gc.cr)).Norm()
+	var n Vec3
+	var alb Col
+	var emit Col
+	spec := 0.0
+	night := gc.night
+	ao := 1.0
+	pool := 0.0
+	glass := false
+	switch h.kind {
+	case 1:
+		seed := h.seed
+		roof := roofCols[seed%uint32(len(roofCols))]
+		wall := wallCols[(seed>>5)%uint32(len(wallCols))]
+		switch h.face {
+		case 2:
+			n = gc.U
+			alb = roof.Lerp(RGB(0.2, 0.19, 0.185), smoothstep(5, 20, fpm)*0.8)
+			if h.h > 30 && fpm < 3 {
+				// roof plant
+				u := h.X - h.x0
+				v := h.Y - h.y0
+				if math.Mod(u, 9) < 3 && math.Mod(v, 11) < 4 {
+					alb = RGB(0.35, 0.35, 0.36)
+				}
+			}
+		default:
+			var along float64
+			if h.face == 0 {
+				n = nX
+				if d.Dot(n) > 0 {
+					n = n.Neg()
+				}
+				along = h.Y - h.y0
+			} else {
+				n = nY
+				if d.Dot(n) > 0 {
+					n = n.Neg()
+				}
+				along = h.X - h.x0
+			}
+			ao = 0.55 + 0.45*smoothstep(0, 6, h.H)
+			alb = wall.Lerp(RGB(0.36, 0.33, 0.3), smoothstep(5, 20, fpm)*0.7)
+			fh := 3.3
+			if h.glass {
+				fh = 3.8
+				alb = RGB(0.1, 0.14, 0.17)
+				glass = true
+				spec = 0.8
+			}
+			fl := math.Floor(h.H / fh)
+			col := math.Floor(along / 3)
+			win := 0.0
+			if h.H > 1.5 {
+				fu := along/3 - col
+				fv := h.H/fh - fl
+				win = smoothstep(0.12, 0.2, fu) * smoothstep(0.88, 0.8, fu) * smoothstep(0.25, 0.35, fv) * smoothstep(0.92, 0.84, fv)
+				if h.glass {
+					win = 0.85
+				}
+				lod := smoothstep(2.5, 0.8, fpm)
+				win = win*lod + 0.4*(1-lod)
+				if !h.glass {
+					alb = alb.Lerp(RGB(0.04, 0.05, 0.07), win)
+					spec = 0.35 * win
+				}
+				if night > 0.05 {
+					wh := hash3(int(col)+int(seed&1023), int(fl), int(seed>>10))
+					p := 0.22 + 0.3*float64(h.blk.u)
+					lit := 0.0
+					if hashf(wh) < p {
+						lit = 1
+					}
+					lit = lit*lod + p*0.35*(1-lod)
+					wc := RGB(1, 0.78, 0.5)
+					if hashf(wh>>7) < 0.3 {
+						wc = RGB(0.75, 0.85, 1)
+					}
+					emit = wc.Mul(lit * win * night * (0.25 + 0.75*lod))
+				}
+			}
+		}
+	case 2:
+		cn := V(h.X-h.cx, h.Y-h.cy, h.H-h.cz).Mul(1 / h.rr)
+		bump := V(Noise3(h.X*0.9, h.Y*0.9, h.H*0.9), Noise3(h.X*0.9+5, h.Y*0.9, h.H*0.9), Noise3(h.X*0.9, h.Y*0.9+7, h.H*0.9)).Mul(0.45)
+		cn = cn.Add(bump).Norm()
+		n = nX.Mul(cn.X).Add(nY.Mul(cn.Y)).Add(gc.U.Mul(cn.Z)).Norm()
+		v := hashf(h.seed >> 3)
+		alb = RGB(0.035+0.03*v, 0.07+0.04*v, 0.025).Mul(1 + 0.4*Noise3(h.X*1.7, h.Y*1.7, h.H*1.7))
+		ao = 0.6 + 0.4*clamp(cn.Z+0.5, 0, 1)
+	case 3:
+		n = gc.U
+		bk := h.blk
+		if bk == nil {
+			var tmp gBlk
+			bk = &tmp
+		}
+		base := RGB(0.12, 0.13, 0.08)
+		s := gc.surf(h.X, h.Y, fpm, night, bk, h.bi, h.bj, base)
+		alb, spec, emit, pool = s.alb, s.spec, s.emit, s.pool
+		_ = pool
+	}
+	// sunlight with shadows
+	L := gc.L
+	ndl := n.Dot(L)
+	sun := Col{}
+	if ndl > 0 && gc.sunC.Lum() > 0 {
+		vis := 1.0
+		if h.kind != 2 || true {
+			vis = 1 - gc.sunOcclusion(h.X, h.Y, math.Max(h.H, 0)+0.3*n.Dot(gc.U))
+		}
+		if vis > 0 && gc.player.On {
+			vis *= gc.shipShadow(pW.Add(n.Mul(0.0003)))
+		}
+		sun = gc.sunC.Mul(ndl * vis * gc.cloudSh)
+	}
+	up := n.Dot(gc.U)
+	sky := gc.skyC.Mul((0.55 + 0.45*up) * ao)
+	// light bounced off the ground onto walls and tree undersides
+	sky = sky.Add(gc.sunC.Mul(0.07 * (1 - up) * gc.cloudSh * ao))
+	col := alb.MulC(sun.Add(sky))
+	// faint moonlight / airglow so the night is not pitch black
+	col = col.Add(alb.Mul(0.006 * night * math.Min(gc.exposure, 4)))
+	// specular: windows and water reflect the sky and the sun
+	if spec > 0 {
+		v := d.Neg()
+		refl := n.Mul(2 * n.Dot(v)).Sub(v)
+		fres := 0.04 + 0.96*math.Pow(1-math.Max(0, n.Dot(v)), 5)
+		ru := refl.Dot(gc.U)
+		skyRef := gc.skyC.Mul(2.2 * smoothstep(-0.1, 0.4, ru))
+		if glass {
+			// curtain walls mirror the bright sky near the horizon and the city below
+			skyRef = gc.skyC.Mul(3.2 * (0.5 + 0.5*smoothstep(-0.3, 0.2, ru)))
+		}
+		col = col.Add(skyRef.Mul(spec * (0.25 + fres)))
+		hs := math.Pow(math.Max(0, refl.Dot(L)), 300)
+		col = col.Add(gc.sunC.Mul(spec * hs * 3 * gc.cloudSh))
+	}
+	// landing lamp
+	if gc.lampK > 0 {
+		lv := pW.Sub(gc.lampPos).Mul(1000)
+		dist := lv.Len()
+		if dist > 0.5 {
+			ld := lv.Mul(1 / dist)
+			cone := smoothstep(0.8, 0.93, ld.Dot(gc.lampDir))
+			k := cone * math.Max(0, -n.Dot(ld)) * gc.lampK * 3500 / (dist*dist + 400)
+			col = col.Add(alb.MulC(RGB(1, 0.96, 0.88)).Mul(k * math.Min(gc.exposure, 6) * 0.25))
+		}
+	}
+	col = col.Add(emit.Mul(math.Sqrt(clamp(gc.exposure, 0.5, 4))))
+	// fade into the block averages towards the end of the 3D range
+	if fb := smoothstep(7, 15, fpm); fb > 0 && h.blk != nil {
+		s := gc.surfLOD(h.X, h.Y, fpm, night, h.blk, h.bi, h.bj, RGB(0.12, 0.13, 0.08), true)
+		k := 1.0
+		if h.blk.kind >= luSuburb && h.blk.kind <= luDense {
+			k = 0.8 // walls and shadows between the roofs
+		}
+		lu := math.Max(0, gc.lH)
+		c2 := s.alb.MulC(gc.sunC.Mul(lu * gc.cloudSh * k).Add(gc.skyC)).Add(s.emit.Mul(math.Sqrt(clamp(gc.exposure, 0.5, 4))))
+		c2 = c2.Add(s.alb.Mul(0.006 * night * math.Min(gc.exposure, 4)))
+		col = col.Lerp(c2, fb)
+	}
+	return col
+}
+
+// earthDetail refines the planet-scale Earth surface sample below ~3 km/pixel.
+// fpm is the pixel footprint in metres; returns the weight of the detail.
+func (gc *groundCtx) earthDetail(nL Vec3, lat, lon, fpm, land, texDens, sunDot float64, base Col) (gSurf, float64) {
+	w := smoothstep(2500, 700, fpm) * smoothstep(0.15, 0.6, land)
+	if w <= 0 {
+		return gSurf{}, 0
+	}
+	rot := gc.zoneRot(lat, lon)
+	X, Y := gc.xy(lat, lon, regionRef(lat), rot)
+	i, j := int(math.Floor(X/gB)), int(math.Floor(Y/gB))
+	var bk *gBlk
+	if gc.on3D && rot == gc.rot && regionRef(lat) == gc.ref {
+		bk = gc.block(i, j)
+	}
+	var tmp gBlk
+	if bk == nil {
+		u := gc.urban(lat, lon, X, Y, texDens)
+		tmp = makeBlock(i, j, u, (float64(i)+0.5)*gB, (float64(j)+0.5)*gB, false)
+		tmp.river = true
+		bk = &tmp
+	}
+	night := smoothstep(0.08, -0.12, sunDot)
+	s := gc.surf(X, Y, fpm, night, bk, i, j, base)
+	return s, w
+}
+
+// water overlays rivers; bridges keep the street surface.
+func (gc *groundCtx) water(X, Y float64, bk *gBlk, s *gSurf, street bool) {
+	if !(bk.river || bk.kind == luRural || bk.kind == luForest) || street {
+		return
+	}
+	if rv := riverVal(X, Y); rv < 0.002 {
+		w := smoothstep(0.002, -0.001, rv)
+		s.alb = s.alb.Lerp(RGB(0.02, 0.035, 0.04), w)
+		s.spec = math.Max(s.spec, w)
+		s.water = w > 0.5
+		s.pool *= 1 - w
+		s.emit = s.emit.Mul(1 - w)
+	}
+}
+
+// blockAvg is how a block looks from far above (roofs, yards, trees mixed).
+func blockAvg(bk *gBlk) Col {
+	var c Col
+	switch bk.kind {
+	case luDense:
+		c = RGB(0.2, 0.185, 0.175)
+	case luMid:
+		c = RGB(0.18, 0.17, 0.15).Lerp(RGB(0.06, 0.1, 0.04), 0.2)
+	case luSuburb:
+		c = RGB(0.2, 0.16, 0.13).Lerp(RGB(0.05, 0.09, 0.03), 0.55)
+	case luIndustrial:
+		c = RGB(0.33, 0.33, 0.32)
+	case luPark:
+		c = RGB(0.05, 0.1, 0.035)
+	default:
+		c = RGB(0.1, 0.12, 0.06)
+	}
+	return c.Mul(0.9 + 0.2*hashf(bk.seed>>19))
+}

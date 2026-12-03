@@ -66,33 +66,15 @@ func surfaceSample(b *Body, p Vec3, fp float64, t float64, sunDot float64) SurfS
 		land := earthLand.Sample(u, v)
 		lights := earthLights.Sample(u, v)
 		fpk := fp * b.Radius
-		var east, north Vec3
-		if fpk < 2 {
-			east = Vec3{-math.Sin(lon * deg), math.Cos(lon * deg), 0}
-			north = p.Cross(east)
-		}
 		if fpk < 25 && land > 0.01 {
-			// the texture is ~20 km per pixel: add terrain tone, vegetation/soil
-			// variation and, up close, a patchwork of fields
+			// the texture is ~20 km per pixel: add terrain tone and vegetation/soil variation
 			q := p.Mul(b.Radius)
 			k := smoothstep(25, 8, fpk) * land
 			n1 := FBM(q.Mul(0.04), octFor(fpk, 0.04, 8), 2.1, 0.5)
 			veg := smoothstep(-0.35, 0.35, FBM(q.Mul(0.12).Add(V(11, 2, 5)), octFor(fpk, 0.12, 4), 2, 0.5))
 			g := col.MulC(RGB(0.75, 1.15, 0.65))
 			br := col.MulC(RGB(1.3, 1.05, 0.8))
-			c2 := g.Lerp(br, veg).Mul(1 + 0.8*n1)
-			if fpk < 1.5 {
-				x, y := q.Dot(east), q.Dot(north)
-				// fields ~400 m, rotated a little per 3 km block
-				bx, by := math.Floor(x/3), math.Floor(y/3)
-				a := hashf(hash3(int(bx), int(by), 7)) * 0.6
-				fx := x*math.Cos(a) - y*math.Sin(a)
-				fy := x*math.Sin(a) + y*math.Cos(a)
-				h := hash3(int(math.Floor(fx/0.4)), int(math.Floor(fy/0.45)), 3)
-				fv := hashf(h)
-				fc := RGB(0.75+0.5*fv, 0.8+0.45*hashf(h>>5), 0.7+0.4*fv)
-				c2 = c2.Lerp(c2.MulC(fc), smoothstep(1.5, 0.4, fpk)*0.8)
-			}
+			c2 := g.Lerp(br, veg).Mul(1 + 0.5*n1)
 			col = col.Lerp(c2, k)
 		}
 		// lights: the texture holds an urbanisation density; seen from afar a pixel
@@ -122,12 +104,6 @@ func surfaceSample(b *Body, p Vec3, fp float64, t float64, sunDot float64) SurfS
 			}
 			lights = lights*(1-fk) + near*fk
 			urbanK = mix(dens, mask*(0.4+0.6*dens), fk)
-			if fp*b.Radius < 0.15 {
-				x, y := q.Dot(east), q.Dot(north)
-				grid := streetGrid(x, y, 0.12) + 0.6*streetGrid(x*0.2, y*0.2, 0.12)
-				f := smoothstep(0.15, 0.04, fp*b.Radius)
-				lights *= 1 - f + f*(0.15+1.4*grid)
-			}
 		}
 		water := 1 - land
 		deep := RGB(0.002, 0.012, 0.035)
@@ -137,6 +113,15 @@ func surfaceSample(b *Body, p Vec3, fp float64, t float64, sunDot float64) SurfS
 		s.Albedo = col
 		s.Spec = water
 		s.Lights = lights
+		if gc := curGround; gc != nil && fpk < 2.5 {
+			d, w := gc.earthDetail(p, lat, lon, fpk*1000, land, dens, sunDot, col)
+			if w > 0 {
+				s.Albedo = col.Lerp(d.alb, w)
+				s.Spec = mix(water, d.spec, w)
+				s.Lights = lights * (1 - w)
+				s.Emit = d.emit.Mul(w)
+			}
+		}
 	case SMoon:
 		pw := p.Add(Vec3{FBM(p.Mul(4), 4, 2, 0.5), FBM(p.Mul(4).Add(V(5, 5, 5)), 4, 2, 0.5), FBM(p.Mul(4).Add(V(9, 1, 3)), 4, 2, 0.5)}.Mul(0.08)).Norm()
 		mare := spotMask(pw, lunarMaria, 0.3)
@@ -437,7 +422,7 @@ func surfaceHeight(b *Body, p Vec3, fp float64) float64 {
 		if mtn <= 0 {
 			return 0
 		}
-		return Ridged(p.Mul(25), octFor(fp, 25, 9)) * 0.0006 * land * mtn
+		return Ridged(p.Mul(25), octFor(fp, 25, 7)) * 0.0006 * land * mtn
 	case SEuropa, STriton, SEnceladus:
 		return Ridged(p.Mul(6), octFor(fp, 6, 7)) * 0.002
 	case SLava, SOcean, SEyeball, SPluto, SIo, STitan:
@@ -462,13 +447,19 @@ func cloudDensity(b *Body, p Vec3, fp float64, t float64) float64 {
 	c, s := math.Cos(rot), math.Sin(rot)
 	q := Vec3{p.X*c - p.Y*s, p.X*s + p.Y*c, p.Z}
 	// domain warp for swirling systems
-	oct := octFor(fp, 4, 9)
+	oct := octFor(fp, 4, 10)
 	wq := q.Mul(2.5).Add(Vec3{float64(b.Seed), 0, t * 1e-7})
 	warp := Vec3{FBM(wq, 3, 2, 0.5), FBM(wq.Add(V(5.2, 1.3, 2.8)), 3, 2, 0.5), FBM(wq.Add(V(1.7, 9.2, 4.1)), 3, 2, 0.5)}
 	n := FBM(q.Mul(4).Add(warp.Mul(0.55)).Add(V(0, 0, t*3e-7)), oct, 2.05, 0.55)
 	// climate: ITCZ band, dry subtropics, stormy mid latitudes
 	al := math.Abs(lat)
-	cov := 0.1 + 0.12*math.Exp(-al*al/60) - 0.14*math.Exp(-(al-24)*(al-24)/80) + 0.12*math.Exp(-(al-55)*(al-55)/250)
-	d := smoothstep(0.04, 0.38, n+cov)
+	cov := 0.02 + 0.12*math.Exp(-al*al/60) - 0.14*math.Exp(-(al-24)*(al-24)/80) + 0.1*math.Exp(-(al-55)*(al-55)/250)
+	d := smoothstep(0.06, 0.34, n+cov)
+	if fp < 2e-3 {
+		// close up the deck breaks into cumulus cells with clear gaps
+		k := smoothstep(2e-3, 2e-4, fp)
+		cu := Noise3(q.X*900, q.Y*900, q.Z*900+t*2e-4)*0.6 + Noise3(q.X*2600, q.Y*2600, q.Z*2600)*0.3
+		d = clamp(d+k*(cu-0.12)*1.5*(1-d*0.35), 0, 1)
+	}
 	return d
 }

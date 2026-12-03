@@ -47,6 +47,18 @@ func (g *Game) consoleKey(ev Event) bool {
 	c := &g.Con
 	k := ev.Key
 	ctl := g.controls(c.Page)
+	if !ev.Repeat || k == "up" || k == "down" {
+		switch k {
+		case "tab", "1", "2", "3", "4", "5", "6", "up", "down":
+			g.Sfx(sfxClick, 1)
+		case "left", "-", "_":
+			g.Sfx(sfxToggleOff, 1)
+		case "right", "+", "=", "enter", "space":
+			g.Sfx(sfxToggleOn, 1)
+		case "z", "Z", "f4", "esc":
+			g.Sfx(sfxClose, 1)
+		}
+	}
 	move := func(d int) {
 		if len(ctl) == 0 {
 			return

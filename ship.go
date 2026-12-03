@@ -81,7 +81,8 @@ type Ship struct {
 	Heat       float64 // re-entry heating 0..1
 	Subs       *Systems
 	refuelling bool
-	RotCmd     Vec3 // normalised rotation command (for the RCS readout)
+	LastImpact float64 // m/s at the last touchdown
+	RotCmd     Vec3    // normalised rotation command (for the RCS readout)
 }
 
 // Pos returns the system-local position.
@@ -380,6 +381,7 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 			if s.Fuel >= 100 && y.H2 >= y.Spec.H2Cap && s.refuelling {
 				s.refuelling = false
 				g.Msg("Refuelled at " + b.Name)
+				g.Sfx(sfxRefuel, 1)
 			}
 		}
 	}
@@ -453,6 +455,7 @@ func (s *Ship) checkGround(g *Game) bool {
 	s.landQ = bq.Conj().Mul(q).Norm()
 	s.AngVel = Vec3{}
 	s.Throttle = 0
+	s.LastImpact = impact
 	if impact > 25 {
 		dmg := math.Min(100, (impact-25)*0.8)
 		s.Hull = math.Max(0, s.Hull-dmg)
@@ -731,7 +734,7 @@ func (s *Ship) exitTravel(g *Game, arrived bool) {
 		s.Frame = t.Vel.Sub(s.Ref.Vel)
 	case t != nil && arrived && t.Kind == KCity:
 		s.Frame = s.airVel()
-		s.Q = s.levelOff(t.Parent, 30) // nose down towards the city lights
+		s.Q = s.levelOff(t.Parent, 15) // nose down towards the city, horizon in view
 	case t != nil && arrived && t.Sys == s.Sys && t != s.Ref && t.Kind != KStar:
 		s.Frame = t.Vel.Sub(s.Ref.Vel)
 	default:

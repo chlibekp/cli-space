@@ -158,6 +158,10 @@ func (g *Game) drawHUD() {
 			g.drawCockpitFrame()
 		}
 	}
+	g.Land = g.landingInfo()
+	if g.Land.ok && !g.MapOpen && !g.HelpOpen && !g.NavOpen {
+		g.drawLandingHUD(g.Land)
+	}
 	g.drawPanels()
 	g.drawMessages()
 	if g.MouseFlight {
@@ -703,10 +707,12 @@ var helpLines = []string{
 	"  + / -        zoom (field of view)",
 	"  G            render mode: truecolor / 256 colors / ASCII / mono",
 	"  ] / [        time warp faster / slower,  0  real time,  P pause",
+	"  ; / F5       sound on / off",
 	"  H            this help            Esc Esc   quit",
 	"",
 	"Fly close to stations to refuel H₂ and quantum fuel. Stars recharge QT fuel.",
 	"Tip: pick Earth cities in the nav computer and quantum to them at night.",
+	"Landing: X to stop, hold F to descend, watch the RADAR ALT and V/S tapes.",
 }
 
 func (g *Game) drawHelp() {

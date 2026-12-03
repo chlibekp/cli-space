@@ -19,6 +19,23 @@ Moon is about 1.3 light-seconds away and Proxima Centauri is 4.24 light years.
 - **About 180 real cities**, labelled at their real coordinates. From close up,
   city lights break up into towns, districts and arterial roads. You can quantum
   straight to any city.
+- **Flying down into a city**: under a few kilometres, Earth's surface becomes
+  a ray-traced 3D city. It has street grids laid out around each city's real
+  location, buildings sized by district (towers downtown, apartment blocks,
+  suburbs, industrial parks), trees, rivers, moving traffic with head and tail
+  lights, and street lamps. Buildings cast real sun shadows. Your own ship casts
+  a shadow too, and at dusk its landing lamp lights the ground. Lit windows come
+  on at night. Further out, the same layout blends smoothly into districts,
+  fields and woods.
+- **Landing instruments**: a radar altimeter tape (height above the ground or
+  the roof below you), a vertical speed indicator, ground speed, time to
+  impact, and ground-proximity warnings (`SINK RATE`, `PULL UP`, and a green
+  "descent rate good" cue when you're set up for a soft touchdown).
+- **Sound**: engine rumble that follows thrust, boost, RCS puffs, wind and
+  re-entry roar that build with air speed, quantum spool and the boom when you
+  drop out, a proximity beeper close to the ground, a touchdown thump, warning
+  tones and console clicks. All of it is synthesised in real time; there are
+  no sample files. `;` or `F5` mutes.
 - **Procedural detail** on every other world: lunar maria and craters, Valles
   Marineris and the polar caps on Mars, Jupiter's belts and the Great Red Spot,
   Saturn's rings with shadows. Eclipses and planetshine are included.
@@ -70,6 +87,11 @@ go build -o cli-space .
 ./cli-space            # title screen: pick a ship and a start location
 ```
 
+The first build downloads two small Go modules for audio (`oto`, `purego`).
+Sound works out of the box on macOS and Windows with no cgo or extra setup. On
+Linux it plays through `pw-cat`, `pacat` or `aplay`, whichever is installed.
+Build with `-tags noaudio` to leave sound out entirely.
+
 Use a terminal with truecolor support (iTerm2, kitty, WezTerm, Alacritty, Windows
 Terminal, GNOME Terminal…) and a small font. A bigger window gives more pixels.
 Terminals that support the kitty keyboard protocol give smooth held-key
@@ -86,6 +108,8 @@ Useful flags:
 | `-keys` | print the controls |
 | `-shot out.png -near Mars -alt 2000` | render one frame to PNG without a terminal |
 | `-console 1..6` | open the systems console on a page (also with `-shot`) |
+| `-mute` | start with sound off (toggle in game with `;`) |
+| `-ship 1 -near London -alt 1.5` | start 1.5 km above a city |
 
 Start locations: Meridian Station (Earth orbit), Selene Relay (Moon), Ares Gate
 (Mars), Cassini Deep (Saturn), London Heathrow (landed), Proxima b, TRAPPIST-1e.
@@ -116,6 +140,7 @@ VIEW & TIME
   + / -        field of view
   G            render mode
   ] / [        time warp,  0 real time,  P pause
+  ; / F5       sound on / off
   H            help         Esc Esc  quit
 ```
 
@@ -125,6 +150,14 @@ Distances are real, so trips take real time: Earth to the Moon is about 6 s at
 Try this: press `N`, type `tokyo`, press Enter, then `B`. If it is night in
 Japan, you drop out of quantum 60 km above the lights of Tokyo. Or press `N`,
 type `proxima`, and fold-jump 4.2 light years.
+
+**Landing in a city:** after you drop out of quantum above a city, press `X` to
+stop, then hold `F` (strafe down) and `Space` to descend fast. Pitch the nose
+down with `↓` to look at the ground. Below about 3 km the radar altimeter and
+vertical speed tapes appear either side of the reticle. Ease off under 100 m
+and let the V/S tape settle under 5 m/s for a soft touchdown. Turn on `V` (SCM)
+for finer control. To jump straight in, run
+`./cli-space -ship 1 -near Paris -alt 1.5`.
 
 ## Data sources
 

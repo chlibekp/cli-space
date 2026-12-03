@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"runtime/debug"
+	"runtime/pprof"
 	"strings"
 	"time"
 )
@@ -34,6 +35,7 @@ func main() {
 	help := flag.Bool("keys", false, "print the controls and exit")
 	bench := flag.Int("bench", 0, "with -shot: render this many frames and report timing")
 	conPage := flag.Int("console", 0, "with -shot: show the systems console page 1-6")
+	mute := flag.Bool("mute", false, "start with sound muted (toggle in game with ;)")
 	simS := flag.Float64("sim", 0, "with -shot: simulate this many seconds of flight first (throttle up, then coast)")
 	flag.Parse()
 
@@ -50,6 +52,10 @@ func main() {
 	}
 	u := NewUniverse()
 	g := NewGame(u)
+	if *near != "" && u.Find(*near) == nil {
+		fmt.Fprintln(os.Stderr, "unknown body:", *near)
+		os.Exit(1)
+	}
 	if *when != "" {
 		t, err := time.Parse(time.RFC3339, *when)
 		if err != nil {
@@ -142,6 +148,11 @@ func main() {
 				g.drawHUD()
 			}
 			if *bench > 0 {
+				if pf := os.Getenv("CLISPACE_PROF"); pf != "" {
+					f, _ := os.Create(pf)
+					pprof.StartCPUProfile(f)
+					defer pprof.StopCPUProfile()
+				}
 				t0 := time.Now()
 				for i := 0; i < *bench; i++ {
 					g.SimT += 0.033
@@ -194,6 +205,7 @@ func main() {
 		t.Close()
 	}()
 	setup()
+	g.MuteStart = *mute
 	g.Run(*fps)
 }
 
@@ -270,7 +282,7 @@ func (g *Game) placeNear(name string, alt float64, look string, lat, lon float64
 	}
 	s.Q = QLookAt(to, upHint)
 	if b.Kind == KCity && look == "" {
-		s.Q = s.levelOff(ref, 30)
+		s.Q = s.levelOff(ref, 15)
 	}
 	g.camQ = s.Q
 	g.Target = lt

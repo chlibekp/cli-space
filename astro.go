@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"strings"
 	"time"
 )
 
@@ -336,6 +337,11 @@ type Universe struct {
 func (u *Universe) Find(name string) *Body {
 	for _, b := range u.Bodies {
 		if b.Name == name {
+			return b
+		}
+	}
+	for _, b := range u.Bodies {
+		if strings.EqualFold(b.Name, name) {
 			return b
 		}
 	}

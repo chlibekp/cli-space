@@ -78,6 +78,9 @@ type Game struct {
 	MapZoom   float64
 	MapCenter int
 	Con       Console
+	Land      landInfo
+	Snd       audioState
+	MuteStart bool
 
 	fps       float64
 	quitArmed float64
@@ -322,7 +325,11 @@ func (g *Game) HandleEvent(ev Event) {
 		}
 		g.quitArmed = g.now
 		g.Msg("Press Esc again to quit")
+	case ";", "f5":
+		g.toggleMute()
+		return
 	case "z", "Z", "f4":
+		g.Sfx(sfxOpen, 1)
 		g.Con.Open = true
 		g.HelpOpen, g.MapOpen = false, false
 	case "b", "B":
@@ -759,6 +766,10 @@ func (g *Game) RenderFrame(dt float64) {
 	r.FOV = fovLevels[g.FOVIdx] * deg
 	r.StarDim = daylightStarDim(s.Ref, pos, s.Sys.Star)
 	r.Meshes = r.Meshes[:0]
+	r.Player = PlayerInfo{On: true, M: s.Mesh, Pos: s.Pos().Sub(pos), Q: s.Q}
+	if s.Subs.Cons[PLights].Ratio() > 0.5 && s.Ref.Surf == SEarth {
+		r.Player.Lamp = smoothstep(2.5, 1.2, s.Altitude())
+	}
 	lit := 1.0
 	if g.Cam != CamCockpit {
 		lit = r.sunVisibility(s.Pos())
@@ -833,6 +844,8 @@ func (g *Game) reentryGlow(heat float64) {
 
 func (g *Game) Run(fps float64) {
 	t := g.T
+	g.startAudio(g.MuteStart)
+	defer g.stopAudio()
 	ch := make(chan []byte, 64)
 	t.StartReader(ch)
 	// ask whether the kitty keyboard protocol is active
@@ -889,14 +902,19 @@ func (g *Game) Run(fps float64) {
 		if g.Title {
 			g.U.Update(g.SimT)
 			g.renderTitle(dt)
+			if g.Snd.ok {
+				g.Snd.synth.Set(SoundParams{Hum: 0.5})
+			}
 		} else {
 			g.Update(dt)
 			g.RenderFrame(dt)
 			if g.Con.Open {
 				g.drawConsole()
+				g.Land = g.landingInfo()
 			} else {
 				g.drawHUD()
 			}
+			g.updateAudio(dt)
 		}
 		out := t.Frame(g.R.FB, g.R.W, g.R.H, g.Ov)
 		os.Stdout.Write(out)

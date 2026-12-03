@@ -2,8 +2,10 @@ package main
 
 import (
 	"math"
+	"os"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -51,6 +53,8 @@ type Renderer struct {
 	StarDim   float64 // global dimming of the star layer (daylight)
 	Proj      map[*Body]ProjInfo
 	Meshes    []MeshInst
+	Player    PlayerInfo
+	gcPrev    *groundCtx
 	QTEffect  float64 // 0..1 radial streak strength
 	JumpTint  float64
 	SunScreen []sunGlare
@@ -155,6 +159,7 @@ func (r *Renderer) Render() {
 		delete(r.Proj, k)
 	}
 	r.computeExposure()
+	curGround = nil
 	r.drawBackground()
 	r.drawBodies()
 	if r.QTEffect > 0.01 {
@@ -417,6 +422,9 @@ func (r *Renderer) drawBodies() {
 		}
 		r.Proj[b] = pi
 		bc := r.makeCtx(b, c, dist)
+		if b.Surf == SEarth {
+			r.setupGround(bc)
+		}
 		// bounding box
 		boundAng := math.Asin(clamp(bound/dist, 0, 1))
 		full := bound >= dist*0.95 || boundAng > 0.6 || !front
@@ -485,7 +493,7 @@ func (r *Renderer) makeCtx(b *Body, c Vec3, dist float64) *bodyCtx {
 	if b.Atmo != nil {
 		bc.atmo = b.Atmo
 		bc.Ra = b.Radius + b.Atmo.H
-		bc.clouds = b.Atmo.Clouds
+		bc.clouds = b.Atmo.Clouds && !dbgFlags["noclouds"]
 		bc.Rc = b.Radius + 5
 	}
 	// planetshine: sunlight reflected by the parent planet onto a moon. Exaggerated
@@ -608,7 +616,25 @@ func (r *Renderer) shadePixel(bc *bodyCtx, b *Body, d Vec3, behind Col, behindDe
 		tEnd = tS0
 	}
 
-	if hitS {
+	// near ground: 3D city, trees and shaded ground under ~3 km
+	nearHit := false
+	if gc := curGround; gc != nil && gc.on3D && gc.b == b {
+		tg := math.Inf(1)
+		if hitS {
+			tg = tS0 * 1000
+		}
+		var h gHit
+		if gc.trace(d, tg, &h) {
+			col = r.shadeNear(gc, d, &h)
+			tS0 = h.t / 1000
+			tEnd = tS0
+			hitS = true
+			nearHit = true
+			depth = tS0 * zf
+			hitAny = true
+		}
+	}
+	if hitS && !nearHit {
 		col = r.shadeSurface(bc, b, oS, dS, d, tS0)
 		depth = tS0 * zf
 		hitAny = true
@@ -678,6 +704,9 @@ func (r *Renderer) shadePixel(bc *bodyCtx, b *Body, d Vec3, behind Col, behindDe
 			}
 			if t1 > t0 {
 				in, tr := r.scatter(bc, oS, dS, t0, t1)
+				if dbgFlags["nohaze"] && hitS {
+					in, tr = Col{}, RGB(1, 1, 1)
+				}
 				if hitS {
 					// the in-scatter gain is tuned for the sky and limb; haze in
 					// front of the ground is weaker
@@ -712,7 +741,7 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 	ndlG := nG.Dot(L)
 	smp := surfaceSample(b, nL, fp, r.T, ndlG)
 	n := nG
-	if hasBump(b.Surf) && fp < 0.08 {
+	if hasBump(b.Surf) && fp < 0.08 && (b.Surf != SEarth || surfaceHeight(b, nL, fp*4) != 0) {
 		e := math.Max(fp*0.75, 2e-7)
 		t1 := V(0, 0, 1).Cross(nL)
 		if t1.Len2() < 1e-12 {
@@ -760,7 +789,7 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 		}
 	}
 	if bc.clouds && b.Surf == SEarth && lit > 0 && fp < 0.05 {
-		cd := cloudDensity(b, nL, fp, r.T)
+		cd := cloudDensity(b, nL, math.Max(fp*6, 1e-3), r.T)
 		shadow *= 1 - 0.55*cd
 	}
 	light := direct.Mul(lit * shadow)
@@ -829,11 +858,12 @@ func (r *Renderer) cloudShade(bc *bodyCtx, b *Body, pc Vec3, t float64, below bo
 	}
 	shadow := r.eclipse(bc, pc, nG)
 	amb := bc.sunCol.Mul(0.025 * smoothstep(-0.2, 0.2, ndl))
-	c := RGB(0.95, 0.95, 0.97).MulC(direct.Mul(lit * shadow * 0.9).Add(amb))
+	// thicker parts are brighter on top and darker underneath
+	c := RGB(0.95, 0.95, 0.97).MulC(direct.Mul(lit * shadow * (0.6 + 0.4*dens)).Add(amb))
 	if below {
 		c = c.Mul(1 - 0.7*dens)
 	}
-	return c, clamp(dens*1.05, 0, 0.97)
+	return c, smoothstep(0.08, 0.9, dens) * 0.96
 }
 
 func expV(v Vec3) Vec3 { return Vec3{math.Exp(v.X), math.Exp(v.Y), math.Exp(v.Z)} }
@@ -875,10 +905,17 @@ func (r *Renderer) lightDepth(bc *bodyCtx, p, l Vec3) (float64, float64, bool) {
 func (r *Renderer) scatter(bc *bodyCtx, o, d Vec3, t0, t1 float64) (Col, Col) {
 	a := bc.atmo
 	dl := d.Len()
-	const n = 10
-	ds := (t1 - t0) / n
+	n := 10
+	if (t1-t0)*dl < 30 {
+		n = 5 // short path through dense air: fewer samples suffice
+	}
+	ds := (t1 - t0) / float64(n)
 	var sumR, sumM Vec3
 	odR, odM := 0.0, 0.0
+	// cheap multiple-scattering approximation: seen from inside the atmosphere,
+	// light lost along the view path is partly scattered back in, which keeps a
+	// long horizontal path white-blue instead of orange
+	kv := mix(1, 0.3, smoothstep(160, 8, o.Len()-bc.R))
 	for i := 0; i < n; i++ {
 		p := o.Add(d.Mul(t0 + (float64(i)+0.5)*ds))
 		h := p.Len() - bc.R
@@ -893,7 +930,7 @@ func (r *Renderer) scatter(bc *bodyCtx, o, d Vec3, t0, t1 float64) (Col, Col) {
 		if shadow {
 			continue
 		}
-		tau := a.BetaR.Mul(odR + lR).Add(V(1, 1, 1).Mul(a.BetaM * 1.1 * (odM + lM)))
+		tau := a.BetaR.Mul(odR*kv + lR).Add(V(1, 1, 1).Mul(a.BetaM * 1.1 * (odM*kv + lM)))
 		at := expV(tau.Neg())
 		sumR = sumR.Add(at.Mul(hr))
 		sumM = sumM.Add(at.Mul(hm))
@@ -1177,3 +1214,14 @@ func (r *Renderer) radialBlur(s float64) {
 		}
 	})
 }
+
+// dbgFlags holds comma separated debug switches from CLISPACE_DEBUG.
+var dbgFlags = func() map[string]bool {
+	m := map[string]bool{}
+	for _, f := range strings.Split(os.Getenv("CLISPACE_DEBUG"), ",") {
+		if f != "" {
+			m[f] = true
+		}
+	}
+	return m
+}()
