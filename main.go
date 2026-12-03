@@ -42,13 +42,18 @@ func main() {
 	native := flag.Bool("native", false, "with -shot: render real pixels (like the window) instead of character cells")
 	pw := flag.Int("pw", 1280, "with -shot -native: image width in pixels")
 	ph := flag.Int("ph", 720, "with -shot -native: image height in pixels")
-	rscale := flag.Float64("rs", 1, "with -shot -native: render scale (2 = half resolution, upscaled)")
+	rscale := flag.Float64("rs", 1, "with -shot -native: render scale (2 = half resolution, upscaled; 0.5 = 2x supersampled)")
 	footYaw := flag.Float64("yaw", 999, "with -shot on foot: view heading in degrees")
 	footPitch := flag.Float64("pitch", 0, "with -shot on foot: view pitch in degrees")
 	footAt := flag.String("at", "", "with -shot on foot: feet position x,y,z in metres (host local)")
 	aboard := flag.String("aboard", "", "with -shot: put the player on foot aboard this fleet ship (name)")
 	simS := flag.Float64("sim", 0, "with -shot: simulate this many seconds of flight first (throttle up, then coast)")
+	cine := flag.Bool("cine", false, "start with the 2.39:1 cinema letterbox (F7 in game)")
+	noFX := flag.Bool("nofx", false, "turn off the film look: grade, streaks, grain, vignette (F8 in game)")
+	noHUD := flag.Bool("nohud", false, "photo mode: hide the HUD (F9 in game)")
 	flag.Parse()
+	Post.NoHUD = *noHUD
+	Post.Letterbox, Post.On = *cine, !*noFX
 
 	px, okPx := parsePx(*pxFlag)
 	if !okPx {

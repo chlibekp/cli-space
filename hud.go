@@ -112,6 +112,9 @@ func (g *Game) panel(x, y int, lines []string, cols [][3]uint8) {
 }
 
 func (g *Game) drawHUD() {
+	if Post.NoHUD {
+		return
+	}
 	if g.Foot != nil {
 		g.drawFootHUD()
 		return
@@ -729,6 +732,7 @@ var helpLines = []string{
 	"  + / -        zoom (field of view)",
 	"  F3           render mode: truecolor / 256 colors / ASCII / mono",
 	"  /            window: full pixels or character cells; terminal: pixel density",
+	"  F7 / F8 / F9 window: cinema letterbox / film look / hide HUD (photo mode)",
 	"  ] / [        time warp faster / slower,  0  real time,  P pause",
 	"  ; / F5       sound on / off",
 	"  Ctrl + - 0   window only: cell size;  F11 / Alt+Enter fullscreen",

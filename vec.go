@@ -205,3 +205,4 @@ func blackbodyRaw(t float64) Col {
 	m := math.Max(float64(c.R), math.Max(float64(c.G), float64(c.B)))
 	return c.Mul(1 / m)
 }
+func (c Col) Sub(d Col) Col { return Col{c.R - d.R, c.G - d.G, c.B - d.B} }

@@ -20,7 +20,9 @@ import (
 const panelAlpha = 0.74
 
 // tonemapRGBA converts the HDR framebuffer to 8-bit RGBA (alpha 255).
-func tonemapRGBA(fb []Col, w, h int, dst []byte) {
+func tonemapRGBA(fb []Col, w, h int, dst []byte) { Post.postRGBA(fb, w, h, dst) }
+
+func tonemapPlain(fb []Col, w, h int, dst []byte) {
 	var wg sync.WaitGroup
 	n := 8
 	for k := 0; k < n; k++ {
@@ -97,7 +99,25 @@ func composeShot(r *Renderer, ov *Overlay, sw, sh int) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, sw, sh))
 	scene := image.NewRGBA(image.Rect(0, 0, r.W, r.H))
 	tonemapRGBA(r.FB, r.W, r.H, scene.Pix)
-	if r.W == sw && r.H == sh {
+	if f := r.W / sw; f >= 2 && r.H/sh == f {
+		// supersampled: average f×f blocks
+		for y := 0; y < sh; y++ {
+			for x := 0; x < sw; x++ {
+				var acc [3]int
+				for j := 0; j < f; j++ {
+					o := ((y*f+j)*r.W + x*f) * 4
+					for i := 0; i < f; i++ {
+						acc[0] += int(scene.Pix[o+i*4])
+						acc[1] += int(scene.Pix[o+i*4+1])
+						acc[2] += int(scene.Pix[o+i*4+2])
+					}
+				}
+				d := img.Pix[(y*sw+x)*4:]
+				n := f * f
+				d[0], d[1], d[2], d[3] = uint8(acc[0]/n), uint8(acc[1]/n), uint8(acc[2]/n), 255
+			}
+		}
+	} else if r.W == sw && r.H == sh {
 		copy(img.Pix, scene.Pix)
 	} else {
 		for y := 0; y < sh; y++ {

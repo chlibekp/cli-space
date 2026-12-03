@@ -75,6 +75,12 @@ Moon is about 1.3 light-seconds away and Proxima Centauri is 4.24 light years.
 - **Your fleet**: all six ships start docked at Meridian Station. Fleet
   terminals at the gates show where each one is and bring any of them to a
   free gate.
+- **Film look** (window and `-native` screenshots): ACES tonemapping with a
+  teal-and-amber colour grade, anamorphic light streaks from bright lights,
+  lens chromatic aberration, vignette and animated film grain. `F7` toggles a
+  2.39:1 cinema letterbox, `F8` the film look, `F9` hides the HUD (photo
+  mode). For stills: `-shot out.png -native -cine -nohud -rs 0.5` renders 2×
+  supersampled.
 - **Lighting**: interiors use baked soft-shadowed light maps with ambient
   occlusion (computed in the background when you arrive), glossy floors that
   reflect the lights, glass with fresnel, holograms and force fields. Sunlight

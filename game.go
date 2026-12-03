@@ -325,6 +325,20 @@ func (g *Game) HandleEvent(ev Event) {
 		g.held[lk] = 0
 		return
 	}
+	if g.T.Native && (lk == "f7" || lk == "f8" || lk == "f9") {
+		if lk == "f9" {
+			Post.NoHUD = !Post.NoHUD
+			return
+		}
+		if lk == "f7" {
+			Post.Letterbox = !Post.Letterbox
+			g.Msg(map[bool]string{true: "Cinema letterbox 2.39:1 on (F7)", false: "Letterbox off"}[Post.Letterbox])
+		} else {
+			Post.On = !Post.On
+			g.Msg(map[bool]string{true: "Film look on: grade, streaks, grain, vignette (F8)", false: "Film look off (F8)"}[Post.On])
+		}
+		return
+	}
 	if ev.Ctrl && lk == "c" {
 		g.Quit = true
 		return
