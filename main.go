@@ -36,6 +36,7 @@ func main() {
 	help := flag.Bool("keys", false, "print the controls and exit")
 	bench := flag.Int("bench", 0, "with -shot: render this many frames and report timing")
 	conPage := flag.Int("console", 0, "with -shot: show the systems console page 1-6")
+	termOut := flag.Bool("term", false, "draw in this terminal instead of opening a window")
 	mute := flag.Bool("mute", false, "start with sound muted (toggle in game with ;)")
 	simS := flag.Float64("sim", 0, "with -shot: simulate this many seconds of flight first (throttle up, then coast)")
 	flag.Parse()
@@ -195,6 +196,33 @@ func main() {
 		return
 	}
 
+	if windowSupported && !*termOut {
+		// a window: same picture, drawn natively. Without -px the window
+		// uses sextants, which it can always draw.
+		wpx := px
+		if *pxFlag == "auto" {
+			wpx = PxSext
+		}
+		wmode := ModeTrue
+		if *mode != "" {
+			wmode = pickMode()
+		}
+		g.T = &Term{Cols: 160, Rows: 50, Mode: wmode, Px: wpx}
+		setup()
+		g.MuteStart = *mute
+		if err := runWindow(g, *fps); err != nil {
+			fmt.Fprintln(os.Stderr, "window:", err)
+			fmt.Fprintln(os.Stderr, "try ./cli-space -term to play in the terminal")
+			os.Exit(1)
+		}
+		return
+	}
+
+	if h := windowHint(); h != "" && !*termOut {
+		fmt.Fprintln(os.Stderr, h)
+		time.Sleep(1500 * time.Millisecond)
+	}
+
 	t, err := OpenTerm()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "this program needs an interactive terminal:", err)
@@ -214,6 +242,9 @@ func main() {
 	}()
 	setup()
 	g.MuteStart = *mute
+	if h := windowHint(); h != "" && !*termOut {
+		g.Msg(h)
+	}
 	g.Run(*fps)
 }
 

@@ -1,6 +1,7 @@
 # CLI SPACE
 
-A space flight sim that runs entirely in your terminal. Every frame is ray traced
+A space flight sim drawn entirely with text characters. It opens in its own
+window on macOS and Windows, or runs in any terminal. Every frame is ray traced
 on the CPU and drawn with characters: block glyphs that split each cell into
 2×2, 2×3 or 2×4 pixels in 24-bit colour, with fallbacks for half blocks, 256
 colours, ASCII and monochrome.
@@ -81,17 +82,48 @@ Moon is about 1.3 light-seconds away and Proxima Centauri is 4.24 light years.
 
 ## Build & run
 
-Requires Go 1.23+.
+Requires Go 1.24+ (Go downloads the right toolchain by itself).
 
 ```sh
 go build -o cli-space .
-./cli-space            # title screen: pick a ship and a start location
+./cli-space            # opens a window: pick a ship and a start location
+./cli-space -term      # run inside the terminal instead
 ```
 
-The first build downloads two small Go modules for audio (`oto`, `purego`).
+The first build downloads a few Go modules (`ebiten` for the window, `oto` and
+`purego` for audio).
 Sound works out of the box on macOS and Windows with no cgo or extra setup. On
 Linux it plays through `pw-cat`, `pacat` or `aplay`, whichever is installed.
 Build with `-tags noaudio` to leave sound out entirely.
+
+### Window or terminal
+
+On macOS and Windows, CLI SPACE opens its own window (built with
+[Ebitengine](https://ebitengine.org)). The window shows exactly the same
+character-cell picture as a terminal: the same 2×3 sextant glyphs, half blocks,
+braille graphs and text, drawn with a bundled DejaVu Sans Mono font. Because the
+window draws the block glyphs itself, it always uses 2×3 pixels per cell and
+24-bit colour, whatever terminal or font you have. Window keys:
+
+| key | action |
+|-----|--------|
+| `Ctrl` / `Cmd` + `=` / `-` / `0` | bigger / smaller / default cells (smaller cells = more pixels) |
+| `F11`, `Alt+Enter`, `Ctrl+Cmd+F` | fullscreen |
+| `Cmd+Q`, `Esc Esc` | quit |
+
+Held keys work exactly (press and release are both seen), so flying feels
+smoother than in most terminals. Rendering runs on its own thread, and the
+window keeps reading keys at the display rate even when a frame is slow.
+
+- **macOS** needs the Xcode command line tools for the window (`xcode-select
+  --install`, one time). Without them Go builds a terminal-only binary and
+  prints a hint at start up.
+- **Windows** needs nothing extra.
+- **Linux** is terminal-only by default. Build with `go build -tags window`
+  to get the window; this needs a C compiler and the X11/OpenGL headers
+  (Debian/Ubuntu: `libgl1-mesa-dev xorg-dev libasound2-dev`).
+- `-term` forces the terminal on any build; `-tags nowindow` leaves the window
+  out entirely.
 
 ### Pixel density
 
@@ -131,6 +163,7 @@ Useful flags:
 | `-console 1..6` | open the systems console on a page (also with `-shot`) |
 | `-mute` | start with sound off (toggle in game with `;`) |
 | `-px quad\|sext\|oct\|half` | pixels per cell (default: auto, toggle in game with `/`) |
+| `-term` | draw in the terminal instead of opening a window |
 | `-ship 1 -near London -alt 1.5` | start 1.5 km above a city |
 
 Start locations: Meridian Station (Earth orbit), Selene Relay (Moon), Ares Gate
@@ -164,6 +197,7 @@ VIEW & TIME
   /            pixel density (2×2 / 2×3 / 2×4 / 1×2 per cell)
   ] / [        time warp,  0 real time,  P pause
   ; / F5       sound on / off
+  Ctrl + - 0   window only: cell size;  F11 / Alt+Enter fullscreen
   H            help         Esc Esc  quit
 ```
 

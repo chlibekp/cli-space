@@ -897,31 +897,10 @@ func (g *Game) Run(fps float64) {
 		if dt <= 0 {
 			dt = 1e-3
 		}
-		if g.fps == 0 {
-			g.fps = fps
-		}
-		g.fps = g.fps*0.9 + 0.1/math.Max(dt, frameDur.Seconds()*0.5)
 		if t.UpdateSize() {
 			os.Stdout.WriteString("\x1b[2J")
 		}
-		g.layout()
-		if g.Title {
-			g.U.Update(g.SimT)
-			g.renderTitle(dt)
-			if g.Snd.ok {
-				g.Snd.synth.Set(SoundParams{Hum: 0.5})
-			}
-		} else {
-			g.Update(dt)
-			g.RenderFrame(dt)
-			if g.Con.Open {
-				g.drawConsole()
-				g.Land = g.landingInfo()
-			} else {
-				g.drawHUD()
-			}
-			g.updateAudio(dt)
-		}
+		g.step(dt, frameDur.Seconds())
 		out := t.Frame(g.R.FB, g.R.W, g.R.H, g.Ov)
 		os.Stdout.Write(out)
 		el := time.Since(frameStart)
@@ -930,6 +909,33 @@ func (g *Game) Run(fps float64) {
 			time.Sleep(frameDur - el)
 		}
 	}
+}
+
+// step advances the game by dt and draws the frame into the renderer's
+// framebuffer and the overlay (shared by the terminal and window front ends).
+func (g *Game) step(dt, frameDur float64) {
+	if g.fps == 0 {
+		g.fps = 1 / frameDur
+	}
+	g.fps = g.fps*0.9 + 0.1/math.Max(dt, frameDur*0.5)
+	g.layout()
+	if g.Title {
+		g.U.Update(g.SimT)
+		g.renderTitle(dt)
+		if g.Snd.ok {
+			g.Snd.synth.Set(SoundParams{Hum: 0.5})
+		}
+		return
+	}
+	g.Update(dt)
+	g.RenderFrame(dt)
+	if g.Con.Open {
+		g.drawConsole()
+		g.Land = g.landingInfo()
+	} else {
+		g.drawHUD()
+	}
+	g.updateAudio(dt)
 }
 
 // balanceQuality switches adaptive sampling on when frames take longer than

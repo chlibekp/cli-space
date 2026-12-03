@@ -29,6 +29,7 @@ type Term struct {
 	Mode    int
 	Px      int // sub-cell pixel layout (PxHalf, PxQuad, ...)
 	fits    []cellFit
+	cells   []OutCell
 	out8    []byte
 	Mouse   bool
 	raw     bool
@@ -49,6 +50,10 @@ func OpenTerm() (*Term, error) {
 }
 
 func (t *Term) SetMouse(on bool) {
+	t.Mouse = on
+	if t.out == nil { // window mode
+		return
+	}
 	if on {
 		t.out.WriteString("\x1b[?1003h\x1b[?1006h")
 	} else {
@@ -474,69 +479,36 @@ func absI(a int) int {
 	return a
 }
 
-// Frame encodes the framebuffer plus overlay into terminal escape sequences.
-func (t *Term) Frame(fb []Col, w, h int, ov *Overlay) []byte {
-	out := t.out8[:0]
-	out = append(out, "\x1b[?2026h\x1b[H"...)
-	var lastFG, lastBG [3]uint8
-	var lastFG8, lastBG8 = -1, -1
-	haveFG, haveBG := false, false
-	setFG := func(c [3]uint8) {
-		if t.Mode == Mode256 || t.Mode == ModeMono {
-			if t.Mode == ModeMono {
-				return
-			}
-			i := rgbTo256(c)
-			if i == lastFG8 {
-				return
-			}
-			lastFG8 = i
-			out = append(out, "\x1b[38;5;"...)
-			out = strconv.AppendInt(out, int64(i), 10)
-			out = append(out, 'm')
-			return
-		}
-		if haveFG && c == lastFG {
-			return
-		}
-		lastFG, haveFG = c, true
-		out = append(out, "\x1b[38;2;"...)
-		out = strconv.AppendInt(out, int64(c[0]), 10)
-		out = append(out, ';')
-		out = strconv.AppendInt(out, int64(c[1]), 10)
-		out = append(out, ';')
-		out = strconv.AppendInt(out, int64(c[2]), 10)
-		out = append(out, 'm')
+// OutCell is one terminal cell as it will be shown: a character with its
+// foreground and background colour. In 256-colour mode FG8/BG8 hold the
+// palette indices (FG/BG hold their RGB values); in mono mode no colours are
+// sent and FG/BG are the usual terminal defaults.
+type OutCell struct {
+	Ch       rune
+	FG, BG   [3]uint8
+	FG8, BG8 int16
+}
+
+var monoFG = [3]uint8{204, 204, 204}
+
+// palette256 returns the RGB value xterm uses for a 256-colour index (16-255).
+func palette256(i int) [3]uint8 {
+	if i >= 232 {
+		g := uint8(8 + (i-232)*10)
+		return [3]uint8{g, g, g}
 	}
-	setBG := func(c [3]uint8) {
-		if t.Mode == Mode256 || t.Mode == ModeMono {
-			if t.Mode == ModeMono {
-				return
-			}
-			i := rgbTo256(c)
-			if i == lastBG8 {
-				return
-			}
-			lastBG8 = i
-			out = append(out, "\x1b[48;5;"...)
-			out = strconv.AppendInt(out, int64(i), 10)
-			out = append(out, 'm')
-			return
-		}
-		if haveBG && c == lastBG {
-			return
-		}
-		lastBG, haveBG = c, true
-		out = append(out, "\x1b[48;2;"...)
-		out = strconv.AppendInt(out, int64(c[0]), 10)
-		out = append(out, ';')
-		out = strconv.AppendInt(out, int64(c[1]), 10)
-		out = append(out, ';')
-		out = strconv.AppendInt(out, int64(c[2]), 10)
-		out = append(out, 'm')
+	i -= 16
+	v := [6]uint8{0, 95, 135, 175, 215, 255}
+	return [3]uint8{v[i/36], v[(i/6)%6], v[i%6]}
+}
+
+// Cells turns the framebuffer plus overlay into the grid of cells to show.
+func (t *Term) Cells(fb []Col, w, h int, ov *Overlay) []OutCell {
+	rows, cols := t.Rows, t.Cols
+	if cap(t.cells) < rows*cols {
+		t.cells = make([]OutCell, rows*cols)
 	}
-	rows := t.Rows
-	cols := t.Cols
+	cells := t.cells[:rows*cols]
 	half := t.Mode == ModeTrue || t.Mode == Mode256
 	var fits []cellFit
 	if half && t.Px != PxHalf {
@@ -544,10 +516,8 @@ func (t *Term) Frame(fb []Col, w, h int, ov *Overlay) []byte {
 		fits = t.fitCells(fb, w, h, sx, sy)
 	}
 	for y := 0; y < rows; y++ {
-		out = append(out, "\x1b["...)
-		out = strconv.AppendInt(out, int64(y+1), 10)
-		out = append(out, ";1H"...)
 		for x := 0; x < cols; x++ {
+			oc := &cells[y*cols+x]
 			var cell *Cell
 			if ov != nil && y < ov.H && x < ov.W {
 				c := &ov.Cells[y*ov.W+x]
@@ -555,7 +525,8 @@ func (t *Term) Frame(fb []Col, w, h int, ov *Overlay) []byte {
 					cell = c
 				}
 			}
-			if fits != nil {
+			switch {
+			case fits != nil:
 				f := &fits[y*cols+x]
 				if cell != nil {
 					bg := cell.BG
@@ -566,10 +537,8 @@ func (t *Term) Frame(fb []Col, w, h int, ov *Overlay) []byte {
 						}
 						bg = [3]uint8{m[0] / 2, m[1] / 2, m[2] / 2}
 					}
-					setBG(bg)
-					setFG(cell.FG)
-					out = utf8.AppendRune(out, cell.Ch)
-					continue
+					*oc = OutCell{Ch: cell.Ch, FG: cell.FG, BG: bg}
+					break
 				}
 				fg, bg := f.fg, f.bg
 				if t.Mode == Mode256 {
@@ -577,16 +546,11 @@ func (t *Term) Frame(fb []Col, w, h int, ov *Overlay) []byte {
 					bg = dither8(bg, x+1, y)
 				}
 				if f.plain || (t.Mode == Mode256 && rgbTo256(fg) == rgbTo256(bg)) {
-					setBG(bg)
-					out = append(out, ' ')
-					continue
+					*oc = OutCell{Ch: ' ', BG: bg}
+					break
 				}
-				setFG(fg)
-				setBG(bg)
-				out = utf8.AppendRune(out, f.g.r)
-				continue
-			}
-			if half {
+				*oc = OutCell{Ch: f.g.r, FG: fg, BG: bg}
+			case half:
 				var top, bot [3]uint8
 				if x < w && 2*y+1 < h {
 					top = Tonemap(fb[2*y*w+x])
@@ -601,47 +565,101 @@ func (t *Term) Frame(fb []Col, w, h int, ov *Overlay) []byte {
 					if !cell.HasBG {
 						bg = [3]uint8{uint8((int(top[0]) + int(bot[0])) / 4), uint8((int(top[1]) + int(bot[1])) / 4), uint8((int(top[2]) + int(bot[2])) / 4)}
 					}
-					setBG(bg)
-					setFG(cell.FG)
-					out = utf8.AppendRune(out, cell.Ch)
-					continue
+					*oc = OutCell{Ch: cell.Ch, FG: cell.FG, BG: bg}
+					break
 				}
 				if top == bot {
-					setBG(bot)
-					out = append(out, ' ')
-					continue
+					*oc = OutCell{Ch: ' ', BG: bot}
+					break
 				}
-				setFG(top)
-				setBG(bot)
-				out = append(out, "▀"...)
-			} else {
+				*oc = OutCell{Ch: '▀', FG: top, BG: bot}
+			default:
 				var px Col
 				if x < w && y < h {
 					px = fb[y*w+x]
 				}
 				if cell != nil {
+					var bg [3]uint8
 					if cell.HasBG && t.Mode == ModeASCII {
-						setBG(cell.BG)
-					} else {
-						setBG([3]uint8{})
+						bg = cell.BG
 					}
-					setFG(cell.FG)
-					out = utf8.AppendRune(out, cell.Ch)
-					continue
+					*oc = OutCell{Ch: cell.Ch, FG: cell.FG, BG: bg}
+					break
 				}
 				c := Tonemap(px)
 				l := (0.2126*float64(c[0]) + 0.7152*float64(c[1]) + 0.0722*float64(c[2])) / 255
 				idx := int(math.Pow(l, 0.85) * float64(len(asciiRamp)-1))
-				ch := asciiRamp[clampI(idx, 0, len(asciiRamp)-1)]
-				setBG([3]uint8{})
+				ch := rune(asciiRamp[clampI(idx, 0, len(asciiRamp)-1)])
+				*oc = OutCell{Ch: ch}
 				if ch != ' ' {
 					m := math.Max(float64(c[0]), math.Max(float64(c[1]), float64(c[2])))
 					k := 255 / math.Max(m, 1)
 					k = math.Min(k, 2.5)
-					setFG([3]uint8{uint8(math.Min(255, float64(c[0])*k)), uint8(math.Min(255, float64(c[1])*k)), uint8(math.Min(255, float64(c[2])*k))})
+					oc.FG = [3]uint8{uint8(math.Min(255, float64(c[0])*k)), uint8(math.Min(255, float64(c[1])*k)), uint8(math.Min(255, float64(c[2])*k))}
 				}
-				out = append(out, ch)
 			}
+			switch t.Mode {
+			case Mode256:
+				oc.FG8, oc.BG8 = int16(rgbTo256(oc.FG)), int16(rgbTo256(oc.BG))
+				oc.FG, oc.BG = palette256(int(oc.FG8)), palette256(int(oc.BG8))
+			case ModeMono:
+				oc.FG, oc.BG = monoFG, [3]uint8{}
+			}
+		}
+	}
+	return cells
+}
+
+// Frame encodes the framebuffer plus overlay into terminal escape sequences.
+func (t *Term) Frame(fb []Col, w, h int, ov *Overlay) []byte {
+	cells := t.Cells(fb, w, h, ov)
+	out := t.out8[:0]
+	out = append(out, "\x1b[?2026h\x1b[H"...)
+	var lastFG, lastBG [3]uint8
+	var lastFG8, lastBG8 int16 = -1, -1
+	haveFG, haveBG := false, false
+	rgb := func(pre string, c [3]uint8) {
+		out = append(out, pre...)
+		out = strconv.AppendInt(out, int64(c[0]), 10)
+		out = append(out, ';')
+		out = strconv.AppendInt(out, int64(c[1]), 10)
+		out = append(out, ';')
+		out = strconv.AppendInt(out, int64(c[2]), 10)
+		out = append(out, 'm')
+	}
+	idx := func(pre string, i int16) {
+		out = append(out, pre...)
+		out = strconv.AppendInt(out, int64(i), 10)
+		out = append(out, 'm')
+	}
+	for y := 0; y < t.Rows; y++ {
+		out = append(out, "\x1b["...)
+		out = strconv.AppendInt(out, int64(y+1), 10)
+		out = append(out, ";1H"...)
+		for x := 0; x < t.Cols; x++ {
+			c := &cells[y*t.Cols+x]
+			switch t.Mode {
+			case Mode256:
+				if c.BG8 != lastBG8 {
+					lastBG8 = c.BG8
+					idx("\x1b[48;5;", c.BG8)
+				}
+				if c.Ch != ' ' && c.FG8 != lastFG8 {
+					lastFG8 = c.FG8
+					idx("\x1b[38;5;", c.FG8)
+				}
+			case ModeMono:
+			default:
+				if !haveBG || c.BG != lastBG {
+					lastBG, haveBG = c.BG, true
+					rgb("\x1b[48;2;", c.BG)
+				}
+				if c.Ch != ' ' && (!haveFG || c.FG != lastFG) {
+					lastFG, haveFG = c.FG, true
+					rgb("\x1b[38;2;", c.FG)
+				}
+			}
+			out = utf8.AppendRune(out, c.Ch)
 		}
 	}
 	out = append(out, "\x1b[0m\x1b[?2026l"...)

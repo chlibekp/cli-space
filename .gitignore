@@ -2,3 +2,4 @@ cli-space
 *.png
 *.ans
 !assets/*.png
+cli-space-*

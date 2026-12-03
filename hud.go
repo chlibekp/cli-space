@@ -710,6 +710,7 @@ var helpLines = []string{
 	"  /            pixel density: 2×2, 2×3, 2×4 or 1×2 pixels per cell",
 	"  ] / [        time warp faster / slower,  0  real time,  P pause",
 	"  ; / F5       sound on / off",
+	"  Ctrl + - 0   window only: cell size;  F11 / Alt+Enter fullscreen",
 	"  H            this help            Esc Esc   quit",
 	"",
 	"Fly close to stations to refuel H₂ and quantum fuel. Stars recharge QT fuel.",
