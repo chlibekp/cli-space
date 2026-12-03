@@ -1,0 +1,597 @@
+package main
+
+import (
+	"math"
+	"os"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/term"
+)
+
+// Render modes
+const (
+	ModeTrue   = iota // 24-bit colour, half-block pixels (2 per cell)
+	Mode256           // xterm-256 colour, half-block pixels
+	ModeASCII         // coloured ASCII brightness ramp (1 pixel per cell)
+	ModeMono          // monochrome ASCII
+	numModes
+)
+
+var modeNames = []string{"truecolor ▀", "256-color ▀", "ASCII color", "ASCII mono"}
+
+type Term struct {
+	in, out  *os.File
+	old      *term.State
+	Cols     int
+	Rows     int
+	Mode     int
+	out8     []byte
+	Mouse    bool
+	raw      bool
+}
+
+func OpenTerm() (*Term, error) {
+	t := &Term{in: os.Stdin, out: os.Stdout}
+	st, err := term.MakeRaw(int(t.in.Fd()))
+	if err != nil {
+		return nil, err
+	}
+	t.old = st
+	t.raw = true
+	// alternate screen, hide cursor, kitty keyboard protocol (press/repeat/release events)
+	t.out.WriteString("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[>11u")
+	t.UpdateSize()
+	return t, nil
+}
+
+func (t *Term) SetMouse(on bool) {
+	if on {
+		t.out.WriteString("\x1b[?1003h\x1b[?1006h")
+	} else {
+		t.out.WriteString("\x1b[?1003l\x1b[?1006l")
+	}
+	t.Mouse = on
+}
+
+func (t *Term) Close() {
+	if !t.raw {
+		return
+	}
+	t.out.WriteString("\x1b[<u\x1b[?1003l\x1b[?1006l\x1b[0m\x1b[2J\x1b[?25h\x1b[?1049l")
+	term.Restore(int(t.in.Fd()), t.old)
+	t.raw = false
+}
+
+func (t *Term) UpdateSize() bool {
+	w, h, err := term.GetSize(int(t.out.Fd()))
+	if err != nil || w <= 0 || h <= 0 {
+		w, h = 120, 40
+	}
+	ch := w != t.Cols || h != t.Rows
+	t.Cols, t.Rows = w, h
+	return ch
+}
+
+// ---------------------------------------------------------------------------
+// Input
+
+type Event struct {
+	Key     string // "w", "W", "up", "enter", "esc", "f1", ...
+	Release bool
+	Repeat  bool
+	Kitty   bool // came via the kitty protocol (release events available)
+	Shift   bool
+	Ctrl    bool
+	Mouse   bool
+	MX, MY  int
+	MBtn    int
+	MDown   bool
+	MMotion bool
+}
+
+func (t *Term) StartReader(ch chan<- []byte) {
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := t.in.Read(buf)
+			if err != nil {
+				close(ch)
+				return
+			}
+			b := make([]byte, n)
+			copy(b, buf[:n])
+			ch <- b
+		}
+	}()
+}
+
+var csiTilde = map[int]string{2: "insert", 3: "delete", 5: "pgup", 6: "pgdn", 7: "home", 8: "end", 1: "home", 4: "end",
+	11: "f1", 12: "f2", 13: "f3", 14: "f4", 15: "f5", 17: "f6", 18: "f7", 19: "f8", 20: "f9", 21: "f10", 23: "f11", 24: "f12"}
+
+func kittyName(code int) string {
+	switch code {
+	case 13:
+		return "enter"
+	case 27:
+		return "esc"
+	case 9:
+		return "tab"
+	case 127, 8:
+		return "backspace"
+	case 32:
+		return "space"
+	case 57399, 57400, 57401, 57402, 57403, 57404, 57405, 57406, 57407, 57408: // keypad digits
+		return string(rune('0' + code - 57399))
+	case 57409:
+		return "."
+	case 57413:
+		return "+"
+	case 57412:
+		return "-"
+	case 57414:
+		return "enter"
+	}
+	if code >= 57344 {
+		return "" // modifiers and other functional keys
+	}
+	return string(rune(code))
+}
+
+// ParseInput decodes as many complete events as possible from buf.
+// It returns the events and the number of bytes consumed.
+func ParseInput(buf []byte, flush bool) ([]Event, int) {
+	var evs []Event
+	i := 0
+	for i < len(buf) {
+		c := buf[i]
+		if c == 0x1b {
+			if i+1 >= len(buf) {
+				if flush {
+					evs = append(evs, Event{Key: "esc"})
+					i++
+					continue
+				}
+				break
+			}
+			n := buf[i+1]
+			if n == '[' {
+				// CSI: find final byte
+				j := i + 2
+				for j < len(buf) && (buf[j] < 0x40 || buf[j] > 0x7e) {
+					j++
+				}
+				if j >= len(buf) {
+					if flush {
+						i = len(buf)
+					}
+					break
+				}
+				ev, ok := parseCSI(string(buf[i+2:j]), buf[j])
+				if ok {
+					evs = append(evs, ev)
+				}
+				i = j + 1
+				continue
+			}
+			if n == 'O' {
+				if i+2 >= len(buf) {
+					if flush {
+						i = len(buf)
+					}
+					break
+				}
+				k := map[byte]string{'A': "up", 'B': "down", 'C': "right", 'D': "left", 'P': "f1", 'Q': "f2", 'R': "f3", 'S': "f4", 'H': "home", 'F': "end"}[buf[i+2]]
+				if k != "" {
+					evs = append(evs, Event{Key: k})
+				}
+				i += 3
+				continue
+			}
+			if n == 0x1b {
+				evs = append(evs, Event{Key: "esc"})
+				i++
+				continue
+			}
+			// alt+key: treat as key
+			i++
+			continue
+		}
+		switch {
+		case c == 3:
+			evs = append(evs, Event{Key: "c", Ctrl: true})
+		case c == '\r' || c == '\n':
+			evs = append(evs, Event{Key: "enter"})
+		case c == '\t':
+			evs = append(evs, Event{Key: "tab"})
+		case c == 127 || c == 8:
+			evs = append(evs, Event{Key: "backspace"})
+		case c == ' ':
+			evs = append(evs, Event{Key: "space"})
+		case c < 32:
+			evs = append(evs, Event{Key: string(rune('a' + c - 1)), Ctrl: true})
+		default:
+			r, sz := utf8.DecodeRune(buf[i:])
+			if r == utf8.RuneError && !flush && !utf8.FullRune(buf[i:]) {
+				return evs, i
+			}
+			k := string(r)
+			evs = append(evs, Event{Key: k, Shift: strings.ToLower(k) != k})
+			i += sz
+			continue
+		}
+		i++
+	}
+	return evs, i
+}
+
+func atoiDef(s string, d int) int {
+	v, err := strconv.Atoi(s)
+	if err != nil {
+		return d
+	}
+	return v
+}
+
+func parseCSI(params string, final byte) (Event, bool) {
+	if strings.HasPrefix(params, "<") && (final == 'M' || final == 'm') {
+		p := strings.Split(params[1:], ";")
+		if len(p) != 3 {
+			return Event{}, false
+		}
+		b := atoiDef(p[0], 0)
+		return Event{Mouse: true, MBtn: b & 3, MMotion: b&32 != 0, MDown: final == 'M', MX: atoiDef(p[1], 1) - 1, MY: atoiDef(p[2], 1) - 1, Key: "mouse"}, true
+	}
+	if strings.HasPrefix(params, "?") {
+		if final == 'u' {
+			return Event{Key: "kitty-ok"}, true
+		}
+		return Event{}, false
+	}
+	fields := strings.Split(params, ";")
+	mods, evType := 1, 1
+	if len(fields) > 1 {
+		mp := strings.Split(fields[1], ":")
+		mods = atoiDef(mp[0], 1)
+		if len(mp) > 1 {
+			evType = atoiDef(mp[1], 1)
+		}
+	}
+	ev := Event{Release: evType == 3, Repeat: evType == 2, Shift: (mods-1)&1 != 0, Ctrl: (mods-1)&4 != 0}
+	if len(fields) > 1 && strings.Contains(fields[1], ":") {
+		ev.Kitty = true
+	}
+	switch final {
+	case 'u':
+		ev.Kitty = true
+		kp := strings.Split(fields[0], ":")
+		code := atoiDef(kp[0], 0)
+		name := kittyName(code)
+		if name == "" {
+			return Event{}, false
+		}
+		if ev.Shift && len(name) == 1 {
+			if len(kp) > 1 && kp[1] != "" {
+				if sc := atoiDef(kp[1], 0); sc > 0 {
+					name = string(rune(sc))
+				}
+			} else {
+				name = strings.ToUpper(name)
+			}
+		}
+		ev.Key = name
+		return ev, true
+	case 'A':
+		ev.Key = "up"
+	case 'B':
+		ev.Key = "down"
+	case 'C':
+		ev.Key = "right"
+	case 'D':
+		ev.Key = "left"
+	case 'H':
+		ev.Key = "home"
+	case 'F':
+		ev.Key = "end"
+	case 'P':
+		ev.Key = "f1"
+	case 'Q':
+		ev.Key = "f2"
+	case 'R':
+		ev.Key = "f3"
+	case 'S':
+		ev.Key = "f4"
+	case 'Z':
+		ev.Key = "tab"
+		ev.Shift = true
+	case '~':
+		k, ok := csiTilde[atoiDef(fields[0], 0)]
+		if !ok {
+			return Event{}, false
+		}
+		ev.Key = k
+	default:
+		return Event{}, false
+	}
+	return ev, true
+}
+
+// ---------------------------------------------------------------------------
+// Output
+
+type Cell struct {
+	Ch    rune
+	FG    [3]uint8
+	BG    [3]uint8
+	HasBG bool
+}
+
+type Overlay struct {
+	W, H  int
+	Cells []Cell
+}
+
+func NewOverlay(w, h int) *Overlay {
+	return &Overlay{W: w, H: h, Cells: make([]Cell, w*h)}
+}
+
+func (o *Overlay) Clear() {
+	for i := range o.Cells {
+		o.Cells[i] = Cell{}
+	}
+}
+
+func (o *Overlay) Set(x, y int, ch rune, fg [3]uint8) {
+	if x < 0 || y < 0 || x >= o.W || y >= o.H {
+		return
+	}
+	c := &o.Cells[y*o.W+x]
+	c.Ch = ch
+	c.FG = fg
+}
+
+func (o *Overlay) SetBG(x, y int, bg [3]uint8) {
+	if x < 0 || y < 0 || x >= o.W || y >= o.H {
+		return
+	}
+	c := &o.Cells[y*o.W+x]
+	c.BG = bg
+	c.HasBG = true
+	if c.Ch == 0 {
+		c.Ch = ' '
+	}
+}
+
+func (o *Overlay) Text(x, y int, s string, fg [3]uint8) int {
+	for _, r := range s {
+		o.Set(x, y, r, fg)
+		x++
+	}
+	return x
+}
+
+func (o *Overlay) Used(x, y int) bool {
+	if x < 0 || y < 0 || x >= o.W || y >= o.H {
+		return true
+	}
+	return o.Cells[y*o.W+x].Ch != 0
+}
+
+func (o *Overlay) Fill(x0, y0, x1, y1 int, bg [3]uint8) {
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			o.SetBG(x, y, bg)
+		}
+	}
+}
+
+// tonemap: ACES filmic + sRGB
+var gammaLUT [4097]uint8
+
+func init() {
+	for i := range gammaLUT {
+		v := float64(i) / 4096
+		var s float64
+		if v <= 0.0031308 {
+			s = v * 12.92
+		} else {
+			s = 1.055*math.Pow(v, 1/2.4) - 0.055
+		}
+		gammaLUT[i] = uint8(clamp(s*255+0.5, 0, 255))
+	}
+}
+
+func aces(x float32) float32 {
+	if x <= 0 {
+		return 0
+	}
+	v := (x * (2.51*x + 0.03)) / (x*(2.43*x+0.59) + 0.14)
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+func Tonemap(c Col) [3]uint8 {
+	return [3]uint8{gammaLUT[int(aces(c.R)*4096)], gammaLUT[int(aces(c.G)*4096)], gammaLUT[int(aces(c.B)*4096)]}
+}
+
+const asciiRamp = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$"
+
+func rgbTo256(c [3]uint8) int {
+	r, g, b := int(c[0]), int(c[1]), int(c[2])
+	// greys
+	if absI(r-g) < 10 && absI(g-b) < 10 {
+		avg := (r + g + b) / 3
+		if avg < 8 {
+			return 16
+		}
+		if avg > 238 {
+			return 231
+		}
+		return 232 + (avg-8)*24/231
+	}
+	q := func(v int) int {
+		if v < 48 {
+			return 0
+		}
+		if v < 115 {
+			return 1
+		}
+		return (v - 35) / 40
+	}
+	return 16 + 36*q(r) + 6*q(g) + q(b)
+}
+
+func absI(a int) int {
+	if a < 0 {
+		return -a
+	}
+	return a
+}
+
+// Frame encodes the framebuffer plus overlay into terminal escape sequences.
+func (t *Term) Frame(fb []Col, w, h int, ov *Overlay) []byte {
+	out := t.out8[:0]
+	out = append(out, "\x1b[?2026h\x1b[H"...)
+	var lastFG, lastBG [3]uint8
+	var lastFG8, lastBG8 = -1, -1
+	haveFG, haveBG := false, false
+	setFG := func(c [3]uint8) {
+		if t.Mode == Mode256 || t.Mode == ModeMono {
+			if t.Mode == ModeMono {
+				return
+			}
+			i := rgbTo256(c)
+			if i == lastFG8 {
+				return
+			}
+			lastFG8 = i
+			out = append(out, "\x1b[38;5;"...)
+			out = strconv.AppendInt(out, int64(i), 10)
+			out = append(out, 'm')
+			return
+		}
+		if haveFG && c == lastFG {
+			return
+		}
+		lastFG, haveFG = c, true
+		out = append(out, "\x1b[38;2;"...)
+		out = strconv.AppendInt(out, int64(c[0]), 10)
+		out = append(out, ';')
+		out = strconv.AppendInt(out, int64(c[1]), 10)
+		out = append(out, ';')
+		out = strconv.AppendInt(out, int64(c[2]), 10)
+		out = append(out, 'm')
+	}
+	setBG := func(c [3]uint8) {
+		if t.Mode == Mode256 || t.Mode == ModeMono {
+			if t.Mode == ModeMono {
+				return
+			}
+			i := rgbTo256(c)
+			if i == lastBG8 {
+				return
+			}
+			lastBG8 = i
+			out = append(out, "\x1b[48;5;"...)
+			out = strconv.AppendInt(out, int64(i), 10)
+			out = append(out, 'm')
+			return
+		}
+		if haveBG && c == lastBG {
+			return
+		}
+		lastBG, haveBG = c, true
+		out = append(out, "\x1b[48;2;"...)
+		out = strconv.AppendInt(out, int64(c[0]), 10)
+		out = append(out, ';')
+		out = strconv.AppendInt(out, int64(c[1]), 10)
+		out = append(out, ';')
+		out = strconv.AppendInt(out, int64(c[2]), 10)
+		out = append(out, 'm')
+	}
+	rows := t.Rows
+	cols := t.Cols
+	half := t.Mode == ModeTrue || t.Mode == Mode256
+	for y := 0; y < rows; y++ {
+		out = append(out, "\x1b["...)
+		out = strconv.AppendInt(out, int64(y+1), 10)
+		out = append(out, ";1H"...)
+		for x := 0; x < cols; x++ {
+			var cell *Cell
+			if ov != nil && y < ov.H && x < ov.W {
+				c := &ov.Cells[y*ov.W+x]
+				if c.Ch != 0 {
+					cell = c
+				}
+			}
+			if half {
+				var top, bot [3]uint8
+				if x < w && 2*y+1 < h {
+					top = Tonemap(fb[2*y*w+x])
+					bot = Tonemap(fb[(2*y+1)*w+x])
+				}
+				if cell != nil {
+					bg := cell.BG
+					if !cell.HasBG {
+						bg = [3]uint8{uint8((int(top[0]) + int(bot[0])) / 4), uint8((int(top[1]) + int(bot[1])) / 4), uint8((int(top[2]) + int(bot[2])) / 4)}
+					}
+					setBG(bg)
+					setFG(cell.FG)
+					out = utf8.AppendRune(out, cell.Ch)
+					continue
+				}
+				if top == bot {
+					setBG(bot)
+					out = append(out, ' ')
+					continue
+				}
+				setFG(top)
+				setBG(bot)
+				out = append(out, "▀"...)
+			} else {
+				var px Col
+				if x < w && y < h {
+					px = fb[y*w+x]
+				}
+				if cell != nil {
+					if cell.HasBG && t.Mode == ModeASCII {
+						setBG(cell.BG)
+					} else {
+						setBG([3]uint8{})
+					}
+					setFG(cell.FG)
+					out = utf8.AppendRune(out, cell.Ch)
+					continue
+				}
+				c := Tonemap(px)
+				l := (0.2126*float64(c[0]) + 0.7152*float64(c[1]) + 0.0722*float64(c[2])) / 255
+				idx := int(math.Pow(l, 0.85) * float64(len(asciiRamp)-1))
+				ch := asciiRamp[clampI(idx, 0, len(asciiRamp)-1)]
+				setBG([3]uint8{})
+				if ch != ' ' {
+					m := math.Max(float64(c[0]), math.Max(float64(c[1]), float64(c[2])))
+					k := 255 / math.Max(m, 1)
+					k = math.Min(k, 2.5)
+					setFG([3]uint8{uint8(math.Min(255, float64(c[0])*k)), uint8(math.Min(255, float64(c[1])*k)), uint8(math.Min(255, float64(c[2])*k))})
+				}
+				out = append(out, ch)
+			}
+		}
+	}
+	out = append(out, "\x1b[0m\x1b[?2026l"...)
+	t.out8 = out
+	return out
+}
+
+func clampI(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}

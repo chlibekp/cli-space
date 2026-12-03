@@ -1,0 +1,260 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"math"
+	"os"
+	"runtime/debug"
+	"strings"
+	"time"
+)
+
+func main() {
+	ship := flag.Int("ship", 0, "ship index to skip the title screen with (1-3); 0 shows the title")
+	start := flag.Int("start", 1, "start location (1-7) when using -ship")
+	mode := flag.String("mode", "", "render mode: true, 256, ascii, mono (default: auto-detect)")
+	fps := flag.Float64("fps", 30, "target frames per second")
+	when := flag.String("time", "", "simulation start time (RFC3339), default: now")
+	shot := flag.String("shot", "", "render a single frame to this PNG file and exit (no terminal needed)")
+	sw := flag.Int("w", 160, "screenshot width in terminal columns")
+	sh := flag.Int("h", 50, "screenshot height in terminal rows")
+	near := flag.String("near", "", "screenshot/debug: place the ship near this body")
+	alt := flag.Float64("alt", 0, "with -near: altitude above the surface in km (default: auto)")
+	look := flag.String("look", "", "with -near: point the ship at this body (default: the -near body)")
+	lat := flag.Float64("lat", 1000, "with -near: latitude of the sub-ship point")
+	lon := flag.Float64("lon", 0, "with -near: longitude of the sub-ship point")
+	cam := flag.Int("cam", 1, "camera: 0 cockpit, 1 chase, 2 orbit")
+	fov := flag.Int("fov", 3, "field of view index 0-4 (15,30,50,75,100 deg)")
+	target := flag.String("target", "", "initial target name")
+	mapView := flag.Bool("map", false, "screenshot: show the system map")
+	help := flag.Bool("keys", false, "print the controls and exit")
+	bench := flag.Int("bench", 0, "with -shot: render this many frames and report timing")
+	flag.Parse()
+
+	if *help {
+		for _, l := range helpLines {
+			fmt.Println(l)
+		}
+		return
+	}
+
+	if err := loadTextures(); err != nil {
+		fmt.Fprintln(os.Stderr, "failed to load textures:", err)
+		os.Exit(1)
+	}
+	u := NewUniverse()
+	g := NewGame(u)
+	if *when != "" {
+		t, err := time.Parse(time.RFC3339, *when)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "bad -time:", err)
+			os.Exit(1)
+		}
+		g.SimT = simTimeFromUnix(t)
+	}
+	g.sunlitStations()
+	g.FOVIdx = clampI(*fov, 0, len(fovLevels)-1)
+	g.Cam = clampI(*cam, 0, numCams-1)
+
+	setup := func() {
+		if *ship > 0 {
+			si := clampI(*ship-1, 0, len(ShipSpecs)-1)
+			g.Spawn(si, clampI(*start-1, 0, len(StartLocs)-1))
+			if *near != "" {
+				g.placeNear(*near, *alt, *look, *lat, *lon)
+			}
+			if *target != "" {
+				if b := u.Find(*target); b != nil {
+					g.Target = b
+				}
+			}
+		} else {
+			g.Title = true
+		}
+	}
+
+	pickMode := func() int {
+		switch strings.ToLower(*mode) {
+		case "true", "truecolor", "24bit":
+			return ModeTrue
+		case "256":
+			return Mode256
+		case "ascii":
+			return ModeASCII
+		case "mono":
+			return ModeMono
+		}
+		ct := strings.ToLower(os.Getenv("COLORTERM"))
+		if strings.Contains(ct, "truecolor") || strings.Contains(ct, "24bit") {
+			return ModeTrue
+		}
+		if os.Getenv("TERM_PROGRAM") == "Apple_Terminal" {
+			return Mode256
+		}
+		return ModeTrue
+	}
+
+	if *shot != "" {
+		g.T = &Term{Cols: *sw, Rows: *sh, Mode: pickMode()}
+		setup()
+		g.MapOpen = *mapView
+		g.layout()
+		g.U.Update(g.SimT)
+		if g.Title {
+			g.renderTitle(0.03)
+		} else {
+			g.Ship.updateRef(g)
+			for i := 0; i < 30; i++ { // settle the chase camera
+				g.camera(0.1)
+			}
+			g.RenderFrame(0.03)
+			g.drawHUD()
+			if *bench > 0 {
+				t0 := time.Now()
+				for i := 0; i < *bench; i++ {
+					g.SimT += 0.033
+					g.U.Update(g.SimT)
+					g.Ship.Update(g, Input{}, 0.033, 0.033)
+					g.layout()
+					g.RenderFrame(0.033)
+					g.drawHUD()
+					g.T.Frame(g.R.FB, g.R.W, g.R.H, g.Ov)
+				}
+				el := time.Since(t0)
+				fmt.Fprintf(os.Stderr, "%d frames, %.1f ms/frame (%.0f fps)\n", *bench, float64(el.Milliseconds())/float64(*bench), float64(*bench)/el.Seconds())
+			}
+		}
+		if err := writePNG(*shot, g.R); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		// HUD text dump
+		for y := 0; y < g.Ov.H; y++ {
+			var b strings.Builder
+			for x := 0; x < g.Ov.W; x++ {
+				c := g.Ov.Cells[y*g.Ov.W+x].Ch
+				if c == 0 {
+					c = ' '
+				}
+				b.WriteRune(c)
+			}
+			fmt.Println(strings.TrimRight(b.String(), " "))
+		}
+		ansi := g.T.Frame(g.R.FB, g.R.W, g.R.H, g.Ov)
+		os.WriteFile(strings.TrimSuffix(*shot, ".png")+".ans", ansi, 0o644)
+		return
+	}
+
+	t, err := OpenTerm()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "this program needs an interactive terminal:", err)
+		os.Exit(1)
+	}
+	t.Mode = pickMode()
+	g.T = t
+	defer func() {
+		if r := recover(); r != nil {
+			t.Close()
+			fmt.Fprintln(os.Stderr, "panic:", r)
+			fmt.Fprintln(os.Stderr, string(debug.Stack()))
+			os.Exit(2)
+		}
+		t.Close()
+	}()
+	setup()
+	g.Run(*fps)
+}
+
+// placeNear positions the ship above body `name` for debugging and screenshots.
+func (g *Game) placeNear(name string, alt float64, look string, lat, lon float64) {
+	b := g.U.Find(name)
+	if b == nil {
+		fmt.Fprintln(os.Stderr, "unknown body:", name)
+		os.Exit(1)
+	}
+	s := g.Ship
+	s.Landed = false
+	s.QS = QIdle
+	s.Sys = b.Sys
+	ref := b
+	if b.Kind == KCity || b.Kind == KStation {
+		ref = b.Parent
+	}
+	s.Ref = ref
+	if alt <= 0 {
+		alt = b.Radius * 1.5
+		if b.Kind == KStation {
+			alt = 2
+		}
+	}
+	var dir Vec3
+	switch {
+	case b.Kind == KCity:
+		dir = b.Pos.Sub(ref.Pos).Norm()
+	case lat < 999:
+		dir = ref.LocalToWorld(latLonVec(lat, lon))
+	default:
+		// day side, 40 degrees from the sub-solar point
+		L := b.Sys.Star.Pos.Sub(b.Pos).Norm()
+		if b.Kind == KStar {
+			L = V(1, 0, 0)
+		}
+		side := L.Cross(V(0, 0, 1)).Norm()
+		dir = L.Mul(math.Cos(40 * deg)).Add(side.Mul(math.Sin(40 * deg))).Norm()
+	}
+	if b.Kind == KStation {
+		s.Rel = b.Pos.Sub(ref.Pos).Add(dir.Mul(alt))
+		s.RelVel = b.Vel.Sub(ref.Vel)
+		s.Frame = s.RelVel
+	} else {
+		s.Rel = b.Pos.Sub(ref.Pos).Add(dir.Mul(ref.Radius + alt))
+		s.Frame = s.defaultFrame()
+		s.RelVel = s.Frame
+	}
+	lt := b
+	if look != "" {
+		if l := g.U.Find(look); l != nil {
+			lt = l
+		}
+	}
+	to := g.targetPos(lt, s).Sub(s.Pos())
+	if lt == b && b.Kind != KStation {
+		// look at the horizon/limb rather than straight down when low
+		up := s.Rel.Norm()
+		horiz := up.Cross(V(0, 0, 1)).Norm()
+		if alt < ref.Radius*0.3 {
+			to = horiz.Add(up.Mul(-0.25 - 0.6*alt/ref.Radius))
+		}
+	}
+	upHint := s.Rel.Norm()
+	if math.Abs(to.Norm().Dot(upHint)) > 0.9 {
+		upHint = ref.AZ
+		if upHint.Len2() == 0 {
+			upHint = V(0, 0, 1)
+		}
+	}
+	s.Q = QLookAt(to, upHint)
+	g.camQ = s.Q
+	g.Target = lt
+}
+
+func writePNG(path string, r *Renderer) error {
+	img := image.NewRGBA(image.Rect(0, 0, r.W, int(float64(r.H)*r.Aspect)))
+	for y := 0; y < img.Bounds().Dy(); y++ {
+		sy := int(float64(y) / r.Aspect)
+		for x := 0; x < r.W; x++ {
+			c := Tonemap(r.FB[sy*r.W+x])
+			img.Set(x, y, color.RGBA{c[0], c[1], c[2], 255})
+		}
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return png.Encode(f, img)
+}
