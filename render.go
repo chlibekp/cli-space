@@ -60,7 +60,13 @@ type Renderer struct {
 	SunScreen []sunGlare
 	workers   int
 	milky     *Tex
-	inAtmo    float64
+	// adaptive sampling (see traceAdaptive)
+	Adaptive bool
+	aCol     []Col
+	aDep     []float64
+	aSt      []uint8
+	aTm      [][3]uint8
+	inAtmo   float64
 }
 
 type sunGlare struct {
@@ -77,6 +83,7 @@ func NewRenderer(u *Universe) *Renderer {
 		r.workers = 16
 	}
 	r.milky = buildMilkyWay(512, 256)
+	r.Adaptive = dbgFlags["adaptive"]
 	return r
 }
 
@@ -123,7 +130,7 @@ func (r *Renderer) setupCamera() {
 	r.tanH = math.Tan(r.FOV / 2)
 	r.cx, r.cy = float64(r.W)/2, float64(r.H)/2
 	r.scale = r.cx / r.tanH
-	r.pixAng = 2 * r.tanH / float64(r.W)
+	r.pixAng = 2 * r.tanH / float64(r.W) * math.Sqrt(r.Aspect) // geometric mean of pixel width and height
 }
 
 func (r *Renderer) project(v Vec3) (x, y, z float64, ok bool) {
@@ -292,7 +299,7 @@ func (r *Renderer) point(v Vec3, inten float64, c Col, dist float64) {
 		return
 	}
 	i := iy*r.W + ix
-	if r.Depth[i] < z {
+	if r.Depth[i] < math.Min(z, dist) {
 		return
 	}
 	if inten > 8 {
@@ -336,6 +343,7 @@ type bodyCtx struct {
 	star      *Body
 	occ       []*Body
 	atmo      *Atmos
+	odLUT     *odTable
 	clouds    bool
 	bbox      [4]int
 	isStar    bool
@@ -493,6 +501,7 @@ func (r *Renderer) makeCtx(b *Body, c Vec3, dist float64) *bodyCtx {
 	if b.Atmo != nil {
 		bc.atmo = b.Atmo
 		bc.Ra = b.Radius + b.Atmo.H
+		bc.odLUT = getODTable(b.Atmo, bc.R, bc.Ra)
 		bc.clouds = b.Atmo.Clouds && !dbgFlags["noclouds"]
 		bc.Rc = b.Radius + 5
 	}
@@ -565,6 +574,10 @@ func sphereHit(o, d Vec3, R float64) (t0, t1 float64, ok bool) {
 func (r *Renderer) traceBody(bc *bodyCtx) {
 	b := bc.b
 	x0, y0, x1, y1 := bc.bbox[0], bc.bbox[1], bc.bbox[2], bc.bbox[3]
+	if r.Adaptive && x1-x0 >= 8 && y1-y0 >= 8 {
+		r.traceAdaptive(bc, x0, y0, x1, y1)
+		return
+	}
 	r.parallel(y1-y0, func(a, z int) {
 		for py := y0 + a; py < y0+z; py++ {
 			for px := x0; px < x1; px++ {
@@ -577,6 +590,140 @@ func (r *Renderer) traceBody(bc *bodyCtx) {
 						r.Depth[idx] = depth
 					}
 				}
+			}
+		}
+	})
+}
+
+// traceAdaptive traces every second pixel in x and y first, then fills the
+// pixels in between by interpolation where the surrounding samples agree
+// (same object, similar colour and depth) and traces the rest.
+func (r *Renderer) traceAdaptive(bc *bodyCtx, x0, y0, x1, y1 int) {
+	b := bc.b
+	n := r.W * r.H
+	if len(r.aCol) != n {
+		r.aCol = make([]Col, n)
+		r.aDep = make([]float64, n)
+		r.aSt = make([]uint8, n)
+		r.aTm = make([][3]uint8, n)
+	}
+	gx0, gy0 := x0&^1, y0&^1
+	// pass 1: the coarse grid (even x and y), including one sample past the
+	// box edge so that every pixel inside has corners
+	gx1, gy1 := min(x1+1, r.W-1), min(y1+1, r.H-1)
+	r.parallel((gy1-gy0)/2+1, func(a, z int) {
+		for k := a; k < z; k++ {
+			py := gy0 + 2*k
+			if py > gy1 {
+				break
+			}
+			for px := gx0; px <= gx1; px += 2 {
+				idx := py*r.W + px
+				d := r.rayDir(float64(px)+0.5, float64(py)+0.5)
+				col, depth, hit := r.shadePixel(bc, b, d, r.FB[idx], r.Depth[idx])
+				r.aSt[idx] = 1
+				if hit {
+					r.aSt[idx] = 2
+					r.aCol[idx] = col
+					r.aDep[idx] = depth
+					r.aTm[idx] = Tonemap(col)
+				}
+			}
+		}
+	})
+	const tol = 7 // display levels
+	r.parallel(y1-y0, func(a, z int) {
+		var cs [4]int
+		for py := y0 + a; py < y0+z; py++ {
+			for px := x0; px < x1; px++ {
+				idx := py*r.W + px
+				ex, ey := px&1 == 0, py&1 == 0
+				if ex && ey && px >= gx0 && py >= gy0 && r.aSt[idx] != 0 {
+					if r.aSt[idx] == 2 {
+						r.FB[idx] = r.aCol[idx]
+						if r.aDep[idx] < r.Depth[idx] {
+							r.Depth[idx] = r.aDep[idx]
+						}
+					}
+					continue
+				}
+				xa, ya := px&^1, py&^1
+				xb, yb := xa+2, ya+2
+				nc := 0
+				ok := xb < r.W && yb < r.H
+				if ok {
+					switch {
+					case ex:
+						cs[0], cs[1] = ya*r.W+xa, yb*r.W+xa
+						nc = 2
+					case ey:
+						cs[0], cs[1] = ya*r.W+xa, ya*r.W+xb
+						nc = 2
+					default:
+						cs[0], cs[1], cs[2], cs[3] = ya*r.W+xa, ya*r.W+xb, yb*r.W+xa, yb*r.W+xb
+						nc = 4
+					}
+					st := r.aSt[cs[0]]
+					for i := 0; i < nc && ok; i++ {
+						if r.aSt[cs[i]] != st || st == 0 {
+							ok = false
+						}
+					}
+					if ok && st == 1 {
+						continue // nothing of this body here: keep what is behind
+					}
+					if ok {
+						lo, hi := r.aTm[cs[0]], r.aTm[cs[0]]
+						dlo, dhi := r.aDep[cs[0]], r.aDep[cs[0]]
+						for i := 1; i < nc; i++ {
+							t := r.aTm[cs[i]]
+							for c := 0; c < 3; c++ {
+								lo[c] = min(lo[c], t[c])
+								hi[c] = max(hi[c], t[c])
+							}
+							dlo = math.Min(dlo, r.aDep[cs[i]])
+							dhi = math.Max(dhi, r.aDep[cs[i]])
+						}
+						if hi[0]-lo[0] > tol || hi[1]-lo[1] > tol || hi[2]-lo[2] > tol || dhi > dlo*1.05 {
+							ok = false
+						}
+					}
+				}
+				if ok {
+					var c Col
+					var dep float64
+					for i := 0; i < nc; i++ {
+						c = c.Add(r.aCol[cs[i]])
+						dep += r.aDep[cs[i]]
+					}
+					k := 1 / float32(nc)
+					r.FB[idx] = Col{c.R * k, c.G * k, c.B * k}
+					dep /= float64(nc)
+					if dep < r.Depth[idx] {
+						r.Depth[idx] = dep
+					}
+					continue
+				}
+				d := r.rayDir(float64(px)+0.5, float64(py)+0.5)
+				col, depth, hit := r.shadePixel(bc, b, d, r.FB[idx], r.Depth[idx])
+				if hit {
+					r.FB[idx] = col
+					if depth < r.Depth[idx] {
+						r.Depth[idx] = depth
+					}
+				}
+			}
+		}
+	})
+	// clear the grid marks for the next body
+	r.parallel((gy1-gy0)/2+1, func(a, z int) {
+		for k := a; k < z; k++ {
+			py := gy0 + 2*k
+			if py > gy1 {
+				break
+			}
+			for px := gx0; px <= gx1; px += 2 {
+				r.aSt[py*r.W+px] = 0
 			}
 		}
 	})
@@ -868,16 +1015,31 @@ func (r *Renderer) cloudShade(bc *bodyCtx, b *Body, pc Vec3, t float64, below bo
 
 func expV(v Vec3) Vec3 { return Vec3{math.Exp(v.X), math.Exp(v.Y), math.Exp(v.Z)} }
 
-// lightDepth integrates optical depth from point p toward the sun (scaled space).
+// lightDepth returns the optical depth from point p toward the sun (scaled
+// space), read from a per-atmosphere table over height and sun angle.
 func (r *Renderer) lightDepth(bc *bodyCtx, p, l Vec3) (float64, float64, bool) {
-	a := bc.atmo
+	lut := bc.odLUT
+	if lut == nil {
+		return lightDepthRaw(bc.atmo, bc.R, bc.Ra, p, l, 4)
+	}
+	pl := p.Len()
+	h := pl - bc.R
+	if h < 0 {
+		h = 0
+	}
+	mu := p.Dot(l) / pl
+	return lut.at(h, mu)
+}
+
+// lightDepthRaw integrates the optical depth along the light ray directly.
+func lightDepthRaw(a *Atmos, R, Ra float64, p, l Vec3, n int) (float64, float64, bool) {
 	b := p.Dot(l)
 	pl := p.Len2()
 	// blocked by the planet?
-	if b < 0 && pl-b*b < bc.R*bc.R*0.9995 {
+	if b < 0 && pl-b*b < R*R*0.9995 {
 		return 0, 0, true
 	}
-	c := pl - bc.Ra*bc.Ra
+	c := pl - Ra*Ra
 	disc := b*b - c
 	if disc < 0 {
 		return 0, 0, false
@@ -886,12 +1048,11 @@ func (r *Renderer) lightDepth(bc *bodyCtx, p, l Vec3) (float64, float64, bool) {
 	if tE <= 0 {
 		return 0, 0, false
 	}
-	const n = 4
-	ds := tE / n
+	ds := tE / float64(n)
 	odR, odM := 0.0, 0.0
 	for i := 0; i < n; i++ {
 		q := p.Add(l.Mul((float64(i) + 0.5) * ds))
-		h := q.Len() - bc.R
+		h := q.Len() - R
 		if h < 0 {
 			h = 0
 		}
@@ -900,6 +1061,106 @@ func (r *Renderer) lightDepth(bc *bodyCtx, p, l Vec3) (float64, float64, bool) {
 	}
 	return odR, odM, false
 }
+
+// odTable caches optical depth toward the sun as a function of height (sqrt
+// spaced) and the cosine of the sun's zenith angle.
+type odTable struct {
+	R, Ra  float64
+	nh, nm int
+	v      [][3]float32 // odR, odM, lit
+}
+
+const odNH, odNM = 64, 256
+
+type odKey struct {
+	a     *Atmos
+	R, Ra float64
+}
+
+var (
+	odMu    sync.Mutex
+	odCache = map[odKey]*odTable{}
+)
+
+func getODTable(a *Atmos, R, Ra float64) *odTable {
+	k := odKey{a, R, Ra}
+	odMu.Lock()
+	defer odMu.Unlock()
+	if t, ok := odCache[k]; ok {
+		return t
+	}
+	t := &odTable{R: R, Ra: Ra, nh: odNH, nm: odNM, v: make([][3]float32, odNH*odNM)}
+	for i := 0; i < odNH; i++ {
+		u := float64(i) / float64(odNH-1)
+		h := u * u * (Ra - R)
+		p := V(0, 0, R+h)
+		lastLit := -1
+		for j := odNM - 1; j >= 0; j-- { // from the zenith down
+			mu := -1 + 2*float64(j)/float64(odNM-1)
+			l := V(math.Sqrt(math.Max(0, 1-mu*mu)), 0, mu)
+			odR, odM, sh := lightDepthRaw(a, R, Ra, p, l, 24)
+			e := &t.v[i*odNM+j]
+			if sh {
+				// below the horizon: keep the depth of the last lit sample so
+				// that interpolating across the terminator stays smooth
+				if lastLit >= 0 {
+					*e = t.v[i*odNM+lastLit]
+				}
+				e[2] = 0
+				continue
+			}
+			*e = [3]float32{float32(odR), float32(odM), 1}
+			lastLit = j
+		}
+	}
+	odCache[k] = t
+	return t
+}
+
+func (t *odTable) at(h, mu float64) (float64, float64, bool) {
+	u := math.Sqrt(clamp(h/(t.Ra-t.R), 0, 1)) * float64(t.nh-1)
+	m := clamp((mu+1)/2, 0, 1) * float64(t.nm-1)
+	i, j := int(u), int(m)
+	if i >= t.nh-1 {
+		i = t.nh - 2
+	}
+	if j >= t.nm-1 {
+		j = t.nm - 2
+	}
+	fu, fm := float32(u-float64(i)), float32(m-float64(j))
+	a, b := t.v[i*t.nm+j], t.v[i*t.nm+j+1]
+	c, d := t.v[(i+1)*t.nm+j], t.v[(i+1)*t.nm+j+1]
+	var o [3]float32
+	for k := 0; k < 3; k++ {
+		o[k] = (a[k]*(1-fm)+b[k]*fm)*(1-fu) + (c[k]*(1-fm)+d[k]*fm)*fu
+	}
+	if o[2] < 0.5 {
+		return 0, 0, true
+	}
+	return float64(o[0]), float64(o[1]), false
+}
+
+// fastExp is exp(x) to about 1e-7 relative error, several times faster than
+// math.Exp on platforms without an assembly version.
+func fastExp(x float64) float64 {
+	if x < -700 {
+		return 0
+	}
+	if x > 700 {
+		return math.Inf(1)
+	}
+	t := x * 1.4426950408889634
+	k := math.Floor(t + 0.5)
+	f := t - k
+	p := 1 + f*(0.6931471805599453+f*(0.2402265069591007+f*(0.05550410866482158+f*(0.009618129107628477+f*(0.0013333558146428443+f*0.00015403530393381606)))))
+	ki := int64(k)
+	if ki < -1022 {
+		return p * math.Float64frombits(uint64(ki+1022+1023)<<52) * 0x1p-1022
+	}
+	return p * math.Float64frombits(uint64(ki+1023)<<52)
+}
+
+func fastExpV(v Vec3) Vec3 { return Vec3{fastExp(v.X), fastExp(v.Y), fastExp(v.Z)} }
 
 // scatter performs single scattering along the view ray (Rayleigh + Mie).
 func (r *Renderer) scatter(bc *bodyCtx, o, d Vec3, t0, t1 float64) (Col, Col) {
@@ -922,8 +1183,8 @@ func (r *Renderer) scatter(bc *bodyCtx, o, d Vec3, t0, t1 float64) (Col, Col) {
 		if h < 0 {
 			h = 0
 		}
-		hr := math.Exp(-h/a.HR) * ds * dl
-		hm := math.Exp(-h/a.HM) * ds * dl
+		hr := fastExp(-h/a.HR) * ds * dl
+		hm := fastExp(-h/a.HM) * ds * dl
 		odR += hr
 		odM += hm
 		lR, lM, shadow := r.lightDepth(bc, p, bc.LS)
@@ -931,7 +1192,7 @@ func (r *Renderer) scatter(bc *bodyCtx, o, d Vec3, t0, t1 float64) (Col, Col) {
 			continue
 		}
 		tau := a.BetaR.Mul(odR*kv + lR).Add(V(1, 1, 1).Mul(a.BetaM * 1.1 * (odM*kv + lM)))
-		at := expV(tau.Neg())
+		at := fastExpV(tau.Neg())
 		sumR = sumR.Add(at.Mul(hr))
 		sumM = sumM.Add(at.Mul(hm))
 	}

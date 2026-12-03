@@ -83,6 +83,9 @@ type Game struct {
 	MuteStart bool
 
 	fps       float64
+	workEMA   float64 // smoothed time spent per frame (s)
+	slowFor   float64 // seconds spent well over the frame budget
+	slowNoted bool
 	quitArmed float64
 	Quit      bool
 	NPCs      []*NPC
@@ -367,6 +370,8 @@ func (g *Game) HandleEvent(ev Event) {
 	case "g", "G", "f3":
 		g.T.Mode = (g.T.Mode + 1) % numModes
 		g.Msg("Render mode: " + modeNames[g.T.Mode])
+	case "/", "f6":
+		g.cyclePx()
 	case "m", "M":
 		g.MouseFlight = !g.MouseFlight
 		g.T.SetMouse(g.MouseFlight)
@@ -920,19 +925,43 @@ func (g *Game) Run(fps float64) {
 		out := t.Frame(g.R.FB, g.R.W, g.R.H, g.Ov)
 		os.Stdout.Write(out)
 		el := time.Since(frameStart)
+		g.balanceQuality(el.Seconds(), frameDur.Seconds(), dt)
 		if el < frameDur {
 			time.Sleep(frameDur - el)
 		}
 	}
 }
 
+// balanceQuality switches adaptive sampling on when frames take longer than
+// the budget and off again when there is headroom, and suggests fewer pixels
+// per cell if the frame rate stays low.
+func (g *Game) balanceQuality(work, budget, dt float64) {
+	if g.workEMA == 0 {
+		g.workEMA = work
+	}
+	g.workEMA = g.workEMA*0.9 + work*0.1
+	r := g.R
+	switch {
+	case !r.Adaptive && g.workEMA > budget*0.95:
+		r.Adaptive = true
+	case r.Adaptive && g.workEMA < budget*0.45:
+		r.Adaptive = false
+	}
+	if g.workEMA > budget*2.2 && g.T.Px > PxHalf && !g.Title {
+		g.slowFor += dt
+		if g.slowFor > 4 && !g.slowNoted {
+			g.slowNoted = true
+			g.Msg("Rendering is slow at this window size — press / for fewer pixels per cell")
+		}
+	} else {
+		g.slowFor = 0
+	}
+}
+
 func (g *Game) layout() {
 	t := g.T
-	w, h, aspect := t.Cols, t.Rows*2, 1.0
-	if t.Mode == ModeASCII || t.Mode == ModeMono {
-		h, aspect = t.Rows, 2.0
-	}
-	g.R.Resize(w, h, aspect)
+	sx, sy := t.PixelDims()
+	g.R.Resize(t.Cols*sx, t.Rows*sy, cellAspect*float64(sx)/float64(sy))
 	if g.Ov == nil || g.Ov.W != t.Cols || g.Ov.H != t.Rows {
 		g.Ov = NewOverlay(t.Cols, t.Rows)
 	}
@@ -959,7 +988,24 @@ func (g *Game) titleKey(k string) {
 		g.Quit = true
 	case "g", "G":
 		g.T.Mode = (g.T.Mode + 1) % numModes
+	case "/", "f6":
+		g.cyclePx()
 	}
+}
+
+// cyclePx steps through the pixel densities.
+func (g *Game) cyclePx() {
+	t := g.T
+	if t.Mode == ModeASCII || t.Mode == ModeMono {
+		t.Mode = ModeTrue
+	}
+	t.Px = (t.Px + 1) % numPx
+	sx, sy := t.PixelDims()
+	msg := fmt.Sprintf("Pixels: %s (%d per cell)", pxNames[t.Px], sx*sy)
+	if t.Px >= PxSext {
+		msg += " — press / again if you see boxes or ?"
+	}
+	g.Msg(msg)
 }
 
 func (g *Game) titleScene() (Vec3, Quat) {

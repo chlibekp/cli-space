@@ -24,33 +24,14 @@ func init() {
 
 func fade(t float64) float64 { return t * t * t * (t*(t*6-15) + 10) }
 
+// gradient directions for the 16 hash values (the classic Perlin set)
+var gradX = [16]float64{1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0, 1, 0, -1, 0}
+var gradY = [16]float64{1, 1, -1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1}
+var gradZ = [16]float64{0, 0, 0, 0, 1, 1, -1, -1, 1, 1, -1, -1, 0, 1, 0, -1}
+
 func grad(h uint8, x, y, z float64) float64 {
-	switch h & 15 {
-	case 0, 12:
-		return x + y
-	case 1, 14:
-		return -x + y
-	case 2:
-		return x - y
-	case 3:
-		return -x - y
-	case 4:
-		return x + z
-	case 5:
-		return -x + z
-	case 6:
-		return x - z
-	case 7:
-		return -x - z
-	case 8:
-		return y + z
-	case 9, 13:
-		return -y + z
-	case 10:
-		return y - z
-	default:
-		return -y - z
-	}
+	i := h & 15
+	return gradX[i]*x + gradY[i]*y + gradZ[i]*z
 }
 
 // Noise3 returns gradient noise in roughly [-1,1].

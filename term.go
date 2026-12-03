@@ -27,6 +27,8 @@ type Term struct {
 	Cols    int
 	Rows    int
 	Mode    int
+	Px      int // sub-cell pixel layout (PxHalf, PxQuad, ...)
+	fits    []cellFit
 	out8    []byte
 	Mouse   bool
 	raw     bool
@@ -536,6 +538,11 @@ func (t *Term) Frame(fb []Col, w, h int, ov *Overlay) []byte {
 	rows := t.Rows
 	cols := t.Cols
 	half := t.Mode == ModeTrue || t.Mode == Mode256
+	var fits []cellFit
+	if half && t.Px != PxHalf {
+		sx, sy := t.PixelDims()
+		fits = t.fitCells(fb, w, h, sx, sy)
+	}
 	for y := 0; y < rows; y++ {
 		out = append(out, "\x1b["...)
 		out = strconv.AppendInt(out, int64(y+1), 10)
@@ -547,6 +554,37 @@ func (t *Term) Frame(fb []Col, w, h int, ov *Overlay) []byte {
 				if c.Ch != 0 {
 					cell = c
 				}
+			}
+			if fits != nil {
+				f := &fits[y*cols+x]
+				if cell != nil {
+					bg := cell.BG
+					if !cell.HasBG {
+						m := f.bg
+						if !f.plain {
+							m = [3]uint8{uint8((int(f.fg[0]) + int(f.bg[0])) / 2), uint8((int(f.fg[1]) + int(f.bg[1])) / 2), uint8((int(f.fg[2]) + int(f.bg[2])) / 2)}
+						}
+						bg = [3]uint8{m[0] / 2, m[1] / 2, m[2] / 2}
+					}
+					setBG(bg)
+					setFG(cell.FG)
+					out = utf8.AppendRune(out, cell.Ch)
+					continue
+				}
+				fg, bg := f.fg, f.bg
+				if t.Mode == Mode256 {
+					fg = dither8(fg, x, y)
+					bg = dither8(bg, x+1, y)
+				}
+				if f.plain || (t.Mode == Mode256 && rgbTo256(fg) == rgbTo256(bg)) {
+					setBG(bg)
+					out = append(out, ' ')
+					continue
+				}
+				setFG(fg)
+				setBG(bg)
+				out = utf8.AppendRune(out, f.g.r)
+				continue
 			}
 			if half {
 				var top, bot [3]uint8

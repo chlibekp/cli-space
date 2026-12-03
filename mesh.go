@@ -422,7 +422,7 @@ func (r *Renderer) drawMesh(mi MeshInst) {
 		}
 		ix, iy := int(x), int(y)
 		if ix >= 0 && iy >= 0 && ix < r.W && iy < r.H && r.Depth[iy*r.W+ix] >= z*0.98 {
-			r.point(p, 3, l.Col, z)
+			r.point(p, 3, l.Col, z*0.98) // the light sits on the hull: same tolerance as above
 		}
 	}
 }

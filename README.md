@@ -1,8 +1,9 @@
 # CLI SPACE
 
 A space flight sim that runs entirely in your terminal. Every frame is ray traced
-on the CPU and drawn with characters: half-block `▀` cells in 24-bit colour, with
-fallbacks for 256 colours, ASCII and monochrome.
+on the CPU and drawn with characters: block glyphs that split each cell into
+2×2, 2×3 or 2×4 pixels in 24-bit colour, with fallbacks for half blocks, 256
+colours, ASCII and monochrome.
 
 Space is shown at real scale. Planets sit where they really are right now (JPL
 orbital elements, IAU rotation models), so Earth's day/night line and the Moon's
@@ -92,6 +93,26 @@ Sound works out of the box on macOS and Windows with no cgo or extra setup. On
 Linux it plays through `pw-cat`, `pacat` or `aplay`, whichever is installed.
 Build with `-tags noaudio` to leave sound out entirely.
 
+### Pixel density
+
+A terminal cell can show only two colours, but block characters split it into
+smaller dots. CLI SPACE renders more pixels than there are cells and, for each
+cell, picks the glyph and colour pair that best fits its dots. Press `/` to
+cycle between the densities:
+
+| mode | pixels per cell | characters | works in |
+|------|-----------------|------------|----------|
+| 2×2 quadrants | 4 | `▘▝▖▗▚▞▙▟…` | every terminal and font (default) |
+| 2×3 sextants | 6 | Unicode 13 "legacy computing" | kitty, WezTerm, Ghostty and foot draw them built in (default there); elsewhere it depends on the font |
+| 2×4 octants | 8 | Unicode 16 | very recent terminals only |
+| 1×2 half blocks | 2 | `▀` | everywhere; the fastest |
+
+If you see boxes or question marks, your terminal or font doesn't have those
+glyphs, so press `/` again. More pixels cost more CPU time. When a frame takes
+longer than its budget, the renderer switches to adaptive sampling: it traces
+every other pixel and fills in the smooth areas between them. For extra detail,
+shrink the font so the window has more cells.
+
 Use a terminal with truecolor support (iTerm2, kitty, WezTerm, Alacritty, Windows
 Terminal, GNOME Terminal…) and a small font. A bigger window gives more pixels.
 Terminals that support the kitty keyboard protocol give smooth held-key
@@ -109,6 +130,7 @@ Useful flags:
 | `-shot out.png -near Mars -alt 2000` | render one frame to PNG without a terminal |
 | `-console 1..6` | open the systems console on a page (also with `-shot`) |
 | `-mute` | start with sound off (toggle in game with `;`) |
+| `-px quad\|sext\|oct\|half` | pixels per cell (default: auto, toggle in game with `/`) |
 | `-ship 1 -near London -alt 1.5` | start 1.5 km above a city |
 
 Start locations: Meridian Station (Earth orbit), Selene Relay (Moon), Ares Gate
@@ -139,6 +161,7 @@ VIEW & TIME
   C            camera: cockpit / chase / orbit
   + / -        field of view
   G            render mode
+  /            pixel density (2×2 / 2×3 / 2×4 / 1×2 per cell)
   ] / [        time warp,  0 real time,  P pause
   ; / F5       sound on / off
   H            help         Esc Esc  quit

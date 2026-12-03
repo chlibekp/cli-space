@@ -18,6 +18,7 @@ func main() {
 	ship := flag.Int("ship", 0, "ship index to skip the title screen with (1-3); 0 shows the title")
 	start := flag.Int("start", 1, "start location (1-7) when using -ship")
 	mode := flag.String("mode", "", "render mode: true, 256, ascii, mono (default: auto-detect)")
+	pxFlag := flag.String("px", "auto", "pixels per cell: half (1x2), quad (2x2), sext (2x3), oct (2x4) or auto")
 	fps := flag.Float64("fps", 30, "target frames per second")
 	when := flag.String("time", "", "simulation start time (RFC3339), default: now")
 	shot := flag.String("shot", "", "render a single frame to this PNG file and exit (no terminal needed)")
@@ -38,6 +39,12 @@ func main() {
 	mute := flag.Bool("mute", false, "start with sound muted (toggle in game with ;)")
 	simS := flag.Float64("sim", 0, "with -shot: simulate this many seconds of flight first (throttle up, then coast)")
 	flag.Parse()
+
+	px, okPx := parsePx(*pxFlag)
+	if !okPx {
+		fmt.Fprintln(os.Stderr, "bad -px: use half, quad, sext, oct or auto")
+		os.Exit(1)
+	}
 
 	if *help {
 		for _, l := range helpLines {
@@ -107,7 +114,7 @@ func main() {
 	}
 
 	if *shot != "" {
-		g.T = &Term{Cols: *sw, Rows: *sh, Mode: pickMode()}
+		g.T = &Term{Cols: *sw, Rows: *sh, Mode: pickMode(), Px: px}
 		setup()
 		g.MapOpen = *mapView
 		g.layout()
@@ -194,6 +201,7 @@ func main() {
 		os.Exit(1)
 	}
 	t.Mode = pickMode()
+	t.Px = px
 	g.T = t
 	defer func() {
 		if r := recover(); r != nil {

@@ -86,7 +86,7 @@ func fmtDur(s float64) string {
 }
 
 func (g *Game) toCell(px, py float64) (int, int) {
-	return int(px), int(py * float64(g.T.Rows) / float64(g.R.H))
+	return int(math.Floor(px * float64(g.T.Cols) / float64(g.R.W))), int(math.Floor(py * float64(g.T.Rows) / float64(g.R.H)))
 }
 
 func bar(f float64, n int) string {
@@ -354,14 +354,15 @@ func (g *Game) drawTargetMarker() {
 	}
 	x, y, _, ok := r.project(v)
 	label := fmt.Sprintf("%s  %s", t.Name, fmtDist(dist))
-	if ok && x >= 0 && y >= 0 && x < float64(W) && y < float64(r.H) {
+	if ok && x >= 0 && y >= 0 && x < float64(r.W) && y < float64(r.H) {
 		rad := 0.0
 		if t.Kind != KCity && t.Radius > 0 {
 			rad = math.Tan(math.Asin(clamp(t.Radius/math.Max(dist, 1e-9), 0, 1))) * r.scale
 		}
 		cx, cy := g.toCell(x, y)
-		hr := int(math.Max(2, rad+1))
-		vr := int(math.Max(1, (rad+1)*float64(g.T.Rows)/float64(r.H)/r.Aspect))
+		radC := rad * float64(W) / float64(r.W) // radius in cells
+		hr := int(math.Max(2, radC+1))
+		vr := int(math.Max(1, (radC+1)/cellAspect))
 		if hr > W/2 {
 			// target fills the screen: just label it
 			ov.Text(cx-len([]rune(label))/2, cy+2, label, cTarget)
@@ -706,6 +707,7 @@ var helpLines = []string{
 	"  C            camera: cockpit / chase / orbit",
 	"  + / -        zoom (field of view)",
 	"  G            render mode: truecolor / 256 colors / ASCII / mono",
+	"  /            pixel density: 2×2, 2×3, 2×4 or 1×2 pixels per cell",
 	"  ] / [        time warp faster / slower,  0  real time,  P pause",
 	"  ; / F5       sound on / off",
 	"  H            this help            Esc Esc   quit",
