@@ -417,7 +417,7 @@ func Tonemap(c Col) [3]uint8 {
 	return [3]uint8{gammaLUT[int(aces(c.R)*4096)], gammaLUT[int(aces(c.G)*4096)], gammaLUT[int(aces(c.B)*4096)]}
 }
 
-const asciiRamp = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$"
+const asciiRamp = " .,:;-=+*oxO#%@"
 
 func rgbTo256(c [3]uint8) int {
 	r, g, b := int(c[0]), int(c[1]), int(c[2])
@@ -442,6 +442,27 @@ func rgbTo256(c [3]uint8) int {
 		return (v - 35) / 40
 	}
 	return 16 + 36*q(r) + 6*q(g) + q(b)
+}
+
+var bayer4 = [16]int{0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5}
+
+// dither8 applies a 4x4 ordered dither before quantising to the 256-colour cube,
+// which turns harsh banding in dark gradients into a fine texture.
+func dither8(c [3]uint8, x, y int) [3]uint8 {
+	d := (bayer4[(y&3)*4+(x&3)] - 8) * 2 // about +-16
+	for i := range c {
+		v := int(c[i])
+		if v > 4 {
+			v += d
+		}
+		if v < 0 {
+			v = 0
+		} else if v > 255 {
+			v = 255
+		}
+		c[i] = uint8(v)
+	}
+	return c
 }
 
 func absI(a int) int {
@@ -532,6 +553,10 @@ func (t *Term) Frame(fb []Col, w, h int, ov *Overlay) []byte {
 				if x < w && 2*y+1 < h {
 					top = Tonemap(fb[2*y*w+x])
 					bot = Tonemap(fb[(2*y+1)*w+x])
+					if t.Mode == Mode256 {
+						top = dither8(top, x, 2*y)
+						bot = dither8(bot, x, 2*y+1)
+					}
 				}
 				if cell != nil {
 					bg := cell.BG
