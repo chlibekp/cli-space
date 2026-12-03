@@ -94,6 +94,9 @@ VIEW & TIME
   H            help         Esc Esc  quit
 ```
 
+Distances are real, so trips take real time: Earth to the Moon is about 6 s at
+0.2c, but Saturn is an hour or more. Use `]` to warp time during quantum travel.
+
 Try this: press `N`, type `tokyo`, press Enter, then `B`. If it is night in
 Japan, you drop out of quantum 60 km above the lights of Tokyo. Or press `N`,
 type `proxima`, and fold-jump 4.2 light years.
