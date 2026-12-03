@@ -104,33 +104,7 @@ func (r *Renderer) Resize(w, h int, aspect float64) {
 	r.Depth = make([]float64, w*h)
 }
 
-func (r *Renderer) parallel(n int, f func(y0, y1 int)) {
-	var wg sync.WaitGroup
-	chunks := r.workers * 4
-	if chunks > n {
-		chunks = n
-	}
-	if chunks < 1 {
-		chunks = 1
-	}
-	jobs := make(chan [2]int, chunks)
-	for i := 0; i < chunks; i++ {
-		y0 := n * i / chunks
-		y1 := n * (i + 1) / chunks
-		jobs <- [2]int{y0, y1}
-	}
-	close(jobs)
-	for w := 0; w < r.workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := range jobs {
-				f(j[0], j[1])
-			}
-		}()
-	}
-	wg.Wait()
-}
+func (r *Renderer) parallel(n int, f func(y0, y1 int)) { parRows(n, f) }
 
 func (r *Renderer) setupCamera() {
 	r.R, r.F, r.Up = r.CamQ.Right(), r.CamQ.Fwd(), r.CamQ.Up()
