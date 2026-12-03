@@ -55,6 +55,7 @@ type Renderer struct {
 	StarDim   float64 // global dimming of the star layer (daylight)
 	Proj      map[*Body]ProjInfo
 	Meshes    []MeshInst
+	gbuf      *gbuf
 	Player    PlayerInfo
 	gcPrev    *groundCtx
 	QTEffect  float64 // 0..1 radial streak strength

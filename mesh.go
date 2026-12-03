@@ -26,6 +26,7 @@ type Mesh struct {
 	EngCol  Col
 	Lights  []NavLight
 	Radius  float64
+	Core    int // triangles before greebles were added
 }
 
 func (m *Mesh) tri(a, b, c Vec3, col Col, emit float32, glass bool) {
@@ -41,6 +42,7 @@ type Sec struct{ Y, X, Z, W, H float64 }
 
 // loft joins cross sections (super-ellipses) along the forward axis.
 func (m *Mesh) loft(secs []Sec, sides int, col Col, emitEnd float32, glass bool) {
+	sides *= 2 // smooth-shaded now: rounder hulls
 	ring := func(s Sec) []Vec3 {
 		pts := make([]Vec3, sides)
 		for i := 0; i < sides; i++ {
@@ -128,7 +130,114 @@ func (m *Mesh) torus(R, w, h float64, segs int, col Col, windows bool) {
 	}
 }
 
+// obox is an oriented box: centre c, unit axes u, v, w and half sizes h.
+func (m *Mesh) obox(c, u, v, w, h Vec3, col Col) {
+	p := func(a, b, d float64) Vec3 {
+		return c.Add(u.Mul(a * h.X)).Add(v.Mul(b * h.Y)).Add(w.Mul(d * h.Z))
+	}
+	m.quad(p(-1, -1, -1), p(1, -1, -1), p(1, 1, -1), p(-1, 1, -1), col)
+	m.quad(p(-1, -1, 1), p(1, -1, 1), p(1, 1, 1), p(-1, 1, 1), col)
+	m.quad(p(-1, -1, -1), p(-1, 1, -1), p(-1, 1, 1), p(-1, -1, 1), col)
+	m.quad(p(1, -1, -1), p(1, 1, -1), p(1, 1, 1), p(1, -1, 1), col)
+	m.quad(p(-1, -1, -1), p(1, -1, -1), p(1, -1, 1), p(-1, -1, 1), col)
+	m.quad(p(-1, 1, -1), p(1, 1, -1), p(1, 1, 1), p(-1, 1, 1), col)
+}
+
+// greeble scatters small hull details (plates, sensor boxes, conduits,
+// antennas) over the larger hull faces, deterministically.
+func (m *Mesh) greeble() {
+	if len(m.Tris) < 30 {
+		return
+	}
+	r := 0.0
+	for _, t := range m.Tris {
+		r = math.Max(r, math.Max(t.A.Len(), math.Max(t.B.Len(), t.C.Len())))
+	}
+	P := math.Max(0.5, r/45)
+	m.Core = len(m.Tris)
+	base := append([]Tri(nil), m.Tris...)
+	total := 0.0
+	areas := make([]float64, len(base))
+	for i, t := range base {
+		if t.Glass || t.Emit > 0 {
+			continue
+		}
+		a := t.B.Sub(t.A).Cross(t.C.Sub(t.A)).Len() / 2
+		if a < P*P*0.5 {
+			continue
+		}
+		areas[i] = a
+		total += a
+	}
+	if total == 0 {
+		return
+	}
+	n := clampI(int(total/(P*P*10)), 20, 420)
+	seed := uint32(len(base)*7919 + 17)
+	rnd := func() float64 {
+		seed ^= seed << 13
+		seed ^= seed >> 17
+		seed ^= seed << 5
+		return float64(seed&0xffffff) / float64(0x1000000)
+	}
+	dark := RGB(0.16, 0.17, 0.19)
+	for k := 0; k < n; k++ {
+		x := rnd() * total
+		i := 0
+		for ; i < len(base)-1; i++ {
+			x -= areas[i]
+			if x <= 0 && areas[i] > 0 {
+				break
+			}
+		}
+		t := base[i]
+		a, b := rnd(), rnd()
+		if a+b > 1 {
+			a, b = 1-a, 1-b
+		}
+		p := t.A.Add(t.B.Sub(t.A).Mul(a)).Add(t.C.Sub(t.A).Mul(b))
+		nn := t.B.Sub(t.A).Cross(t.C.Sub(t.A)).Norm()
+		// face outward: away from the hull's centre line
+		if nn.Dot(p.Sub(V(0, p.Y, 0))) < 0 {
+			nn = nn.Neg()
+		}
+		// tangent frame aligned with the ship's axis where possible
+		u := V(0, 1, 0).Sub(nn.Mul(nn.Y))
+		if u.Len() < 0.2 {
+			u = V(1, 0, 0).Sub(nn.Mul(nn.X))
+		}
+		u = u.Norm()
+		v := nn.Cross(u)
+		col := t.Col.Mul(0.75 + 0.3*rnd())
+		if rnd() < 0.3 {
+			col = dark
+		}
+		switch q := rnd(); {
+		case q < 0.55: // flat plate / box
+			h := V(P*(0.4+1.2*rnd()), P*(0.3+0.8*rnd()), P*(0.06+0.2*rnd()))
+			m.obox(p.Add(nn.Mul(h.Z*0.6)), u, v, nn, V(h.X, h.Y, h.Z), col)
+		case q < 0.85: // conduit run along the hull
+			l := P * (0.8 + 1.2*rnd())
+			w := P * 0.08
+			m.obox(p.Add(nn.Mul(w)), u, v, nn, V(l, w, w), dark)
+			m.obox(p.Add(nn.Mul(w)).Add(v.Mul(w*3)), u, v, nn, V(l*0.8, w, w), dark)
+		case q < 0.95: // sensor block
+			h := P * (0.3 + 0.4*rnd())
+			m.obox(p.Add(nn.Mul(h)), u, v, nn, V(h, h, h), col)
+		case nn.Z < 0.6: // masts only on top surfaces
+			h := P * 0.3
+			m.obox(p.Add(nn.Mul(h)), u, v, nn, V(h, h, h), col)
+		default: // antenna mast
+			l := P * (1.5 + 2.5*rnd())
+			w := P * 0.04
+			m.obox(p.Add(nn.Mul(l)), u, v, nn, V(w, w, l), dark)
+			m.obox(p.Add(nn.Mul(l*1.6)), u, v, nn, V(w*4, w*0.6, w*0.6), dark)
+		}
+	}
+}
+
 func (m *Mesh) finish() *Mesh {
+	m.greeble()
 	r := 0.0
 	for _, t := range m.Tris {
 		r = math.Max(r, math.Max(t.A.Len(), math.Max(t.B.Len(), t.C.Len())))
@@ -314,15 +423,6 @@ func StationMesh(kind int) *Mesh {
 
 // ---------------------------------------------------------------------------
 // Rasteriser
-
-func (r *Renderer) drawMeshes() {
-	for _, mi := range r.Meshes {
-		if mi.M == r.Skip && mi.M != nil {
-			continue
-		}
-		r.drawMesh(mi)
-	}
-}
 
 type cv struct{ x, y, z float64 }
 

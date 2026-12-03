@@ -90,7 +90,11 @@ func dockXform(s *Ship, p *Port) Xform {
 func shipBox(s *Ship) (Vec3, Vec3) {
 	lo := V(math.Inf(1), math.Inf(1), math.Inf(1))
 	hi := lo.Neg()
-	for _, t := range s.Mesh.Tris {
+	tris := s.Mesh.Tris
+	if c := s.Mesh.Core; c > 0 && c <= len(tris) {
+		tris = tris[:c] // the hull without antennas and other greebles
+	}
+	for _, t := range tris {
 		for _, v := range []Vec3{t.A, t.B, t.C} {
 			lo, hi = vmin(lo, v), vmax(hi, v)
 		}
