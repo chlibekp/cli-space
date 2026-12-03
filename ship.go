@@ -65,20 +65,20 @@ type Ship struct {
 	Fuel     float64
 	Hull     float64
 
-	QS       QState
-	QTimer   float64
-	QTarget  *Body
-	QV       float64 // current quantum speed km/s
-	QVmax    float64
-	QDist0   float64
-	QJump    bool
-	QOffset  float64
-	QArrDir  Vec3 // arrival direction from the target, chosen at the start of travel
-	Thrust   Vec3 // last commanded thrust (body frame, fraction)
+	QS        QState
+	QTimer    float64
+	QTarget   *Body
+	QV        float64 // current quantum speed km/s
+	QVmax     float64
+	QDist0    float64
+	QJump     bool
+	QOffset   float64
+	QArrDir   Vec3 // arrival direction from the target, chosen at the start of travel
+	Thrust    Vec3 // last commanded thrust (body frame, fraction)
 	AutoAlign bool
-	Gs       float64
-	Frame    Vec3    // flight-assist rest frame velocity relative to Ref (km/s)
-	Heat     float64 // re-entry heating 0..1
+	Gs        float64
+	Frame     Vec3    // flight-assist rest frame velocity relative to Ref (km/s)
+	Heat      float64 // re-entry heating 0..1
 }
 
 // Pos returns the system-local position.

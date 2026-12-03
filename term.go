@@ -12,24 +12,24 @@ import (
 
 // Render modes
 const (
-	ModeTrue   = iota // 24-bit colour, half-block pixels (2 per cell)
-	Mode256           // xterm-256 colour, half-block pixels
-	ModeASCII         // coloured ASCII brightness ramp (1 pixel per cell)
-	ModeMono          // monochrome ASCII
+	ModeTrue  = iota // 24-bit colour, half-block pixels (2 per cell)
+	Mode256          // xterm-256 colour, half-block pixels
+	ModeASCII        // coloured ASCII brightness ramp (1 pixel per cell)
+	ModeMono         // monochrome ASCII
 	numModes
 )
 
 var modeNames = []string{"truecolor ▀", "256-color ▀", "ASCII color", "ASCII mono"}
 
 type Term struct {
-	in, out  *os.File
-	old      *term.State
-	Cols     int
-	Rows     int
-	Mode     int
-	out8     []byte
-	Mouse    bool
-	raw      bool
+	in, out *os.File
+	old     *term.State
+	Cols    int
+	Rows    int
+	Mode    int
+	out8    []byte
+	Mouse   bool
+	raw     bool
 }
 
 func OpenTerm() (*Term, error) {

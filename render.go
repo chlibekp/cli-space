@@ -34,17 +34,17 @@ type Renderer struct {
 	Depth  []float64
 	tmp    []Col
 
-	U      *Universe
-	Sys    *System
-	CamPos Vec3 // system local
-	CamQ   Quat
+	U        *Universe
+	Sys      *System
+	CamPos   Vec3 // system local
+	CamQ     Quat
 	R, F, Up Vec3
-	FOV    float64
-	tanH   float64
-	scale  float64
-	cx, cy float64
-	pixAng float64
-	T      float64
+	FOV      float64
+	tanH     float64
+	scale    float64
+	cx, cy   float64
+	pixAng   float64
+	T        float64
 
 	Exposure  float64
 	StarDim   float64 // global dimming of the star layer (daylight)
@@ -316,27 +316,27 @@ func (r *Renderer) point(v Vec3, inten float64, c Col, dist float64) {
 // Bodies
 
 type bodyCtx struct {
-	b        *Body
-	c        Vec3 // centre relative to camera
-	oS       Vec3 // camera relative to centre in scaled body space
-	k        float64
+	b         *Body
+	c         Vec3 // centre relative to camera
+	oS        Vec3 // camera relative to centre in scaled body space
+	k         float64
 	R, Ra, Rc float64
-	dist     float64
-	L        Vec3 // world sun direction (from body)
-	LS       Vec3 // sun direction in scaled body space
-	sunCol   Col  // irradiance * colour * exposure
-	sunAng   float64
-	sunDist  float64
-	star     *Body
-	occ      []*Body
-	atmo     *Atmos
-	clouds   bool
-	bbox     [4]int
-	isStar   bool
-	starCol  Col
-	starInt  float64
-	psDir    Vec3 // direction to the parent planet (planetshine)
-	psCol    Col  // planetshine irradiance * exposure
+	dist      float64
+	L         Vec3 // world sun direction (from body)
+	LS        Vec3 // sun direction in scaled body space
+	sunCol    Col  // irradiance * colour * exposure
+	sunAng    float64
+	sunDist   float64
+	star      *Body
+	occ       []*Body
+	atmo      *Atmos
+	clouds    bool
+	bbox      [4]int
+	isStar    bool
+	starCol   Col
+	starInt   float64
+	psDir     Vec3 // direction to the parent planet (planetshine)
+	psCol     Col  // planetshine irradiance * exposure
 }
 
 func (r *Renderer) drawBodies() {

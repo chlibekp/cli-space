@@ -289,9 +289,9 @@ func (g *Game) drawCityLabels() {
 		maxN, minPop = 30, 0
 	}
 	type cl struct {
-		b       *Body
-		x, y    float64
-		dist    float64
+		b    *Body
+		x, y float64
+		dist float64
 	}
 	var list []cl
 	for _, b := range earth.Children {

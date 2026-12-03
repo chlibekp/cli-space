@@ -83,10 +83,10 @@ type Game struct {
 	Quit      bool
 	NPCs      []*NPC
 
-	Title     bool
-	TitleShip int
-	TitleLoc  int
-	lastRealT time.Time
+	Title         bool
+	TitleShip     int
+	TitleLoc      int
+	lastRealT     time.Time
 	mapScale      float64
 	mapCenterName string
 }

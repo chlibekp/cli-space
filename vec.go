@@ -7,14 +7,14 @@ type Vec3 struct{ X, Y, Z float64 }
 
 func V(x, y, z float64) Vec3 { return Vec3{x, y, z} }
 
-func (a Vec3) Add(b Vec3) Vec3      { return Vec3{a.X + b.X, a.Y + b.Y, a.Z + b.Z} }
-func (a Vec3) Sub(b Vec3) Vec3      { return Vec3{a.X - b.X, a.Y - b.Y, a.Z - b.Z} }
-func (a Vec3) Mul(s float64) Vec3   { return Vec3{a.X * s, a.Y * s, a.Z * s} }
-func (a Vec3) Dot(b Vec3) float64   { return a.X*b.X + a.Y*b.Y + a.Z*b.Z }
-func (a Vec3) Len2() float64        { return a.X*a.X + a.Y*a.Y + a.Z*a.Z }
-func (a Vec3) Len() float64         { return math.Sqrt(a.X*a.X + a.Y*a.Y + a.Z*a.Z) }
-func (a Vec3) Neg() Vec3            { return Vec3{-a.X, -a.Y, -a.Z} }
-func (a Vec3) MulV(b Vec3) Vec3     { return Vec3{a.X * b.X, a.Y * b.Y, a.Z * b.Z} }
+func (a Vec3) Add(b Vec3) Vec3    { return Vec3{a.X + b.X, a.Y + b.Y, a.Z + b.Z} }
+func (a Vec3) Sub(b Vec3) Vec3    { return Vec3{a.X - b.X, a.Y - b.Y, a.Z - b.Z} }
+func (a Vec3) Mul(s float64) Vec3 { return Vec3{a.X * s, a.Y * s, a.Z * s} }
+func (a Vec3) Dot(b Vec3) float64 { return a.X*b.X + a.Y*b.Y + a.Z*b.Z }
+func (a Vec3) Len2() float64      { return a.X*a.X + a.Y*a.Y + a.Z*a.Z }
+func (a Vec3) Len() float64       { return math.Sqrt(a.X*a.X + a.Y*a.Y + a.Z*a.Z) }
+func (a Vec3) Neg() Vec3          { return Vec3{-a.X, -a.Y, -a.Z} }
+func (a Vec3) MulV(b Vec3) Vec3   { return Vec3{a.X * b.X, a.Y * b.Y, a.Z * b.Z} }
 func (a Vec3) AddS(b Vec3, s float64) Vec3 {
 	return Vec3{a.X + b.X*s, a.Y + b.Y*s, a.Z + b.Z*s}
 }
@@ -149,16 +149,16 @@ const deg = math.Pi / 180
 // Col is a linear HDR colour.
 type Col struct{ R, G, B float32 }
 
-func (c Col) Add(d Col) Col          { return Col{c.R + d.R, c.G + d.G, c.B + d.B} }
-func (c Col) Mul(s float64) Col      { f := float32(s); return Col{c.R * f, c.G * f, c.B * f} }
-func (c Col) MulC(d Col) Col         { return Col{c.R * d.R, c.G * d.G, c.B * d.B} }
-func (c Col) Lum() float64           { return float64(0.2126*c.R + 0.7152*c.G + 0.0722*c.B) }
+func (c Col) Add(d Col) Col     { return Col{c.R + d.R, c.G + d.G, c.B + d.B} }
+func (c Col) Mul(s float64) Col { f := float32(s); return Col{c.R * f, c.G * f, c.B * f} }
+func (c Col) MulC(d Col) Col    { return Col{c.R * d.R, c.G * d.G, c.B * d.B} }
+func (c Col) Lum() float64      { return float64(0.2126*c.R + 0.7152*c.G + 0.0722*c.B) }
 func (c Col) Lerp(d Col, t float64) Col {
 	f := float32(t)
 	return Col{c.R + (d.R-c.R)*f, c.G + (d.G-c.G)*f, c.B + (d.B-c.B)*f}
 }
-func CV(v Vec3) Col          { return Col{float32(v.X), float32(v.Y), float32(v.Z)} }
-func (c Col) V() Vec3        { return Vec3{float64(c.R), float64(c.G), float64(c.B)} }
+func CV(v Vec3) Col           { return Col{float32(v.X), float32(v.Y), float32(v.Z)} }
+func (c Col) V() Vec3         { return Vec3{float64(c.R), float64(c.G), float64(c.B)} }
 func RGB(r, g, b float64) Col { return Col{float32(r), float32(g), float32(b)} }
 
 // SRGB8 converts an sRGB byte triple to linear colour.

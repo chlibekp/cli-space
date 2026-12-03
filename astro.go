@@ -6,12 +6,12 @@ import (
 )
 
 const (
-	AU        = 149597870.7       // km
-	LY        = 9460730472580.8   // km
-	CLight    = 299792.458        // km/s
-	SunGM     = 1.32712440018e11  // km^3/s^2
-	J2000Unix = 946728000.0       // 2000-01-01 12:00 UTC
-	Obliquity = 23.4392911 * deg  // J2000 obliquity of the ecliptic
+	AU        = 149597870.7      // km
+	LY        = 9460730472580.8  // km
+	CLight    = 299792.458       // km/s
+	SunGM     = 1.32712440018e11 // km^3/s^2
+	J2000Unix = 946728000.0      // 2000-01-01 12:00 UTC
+	Obliquity = 23.4392911 * deg // J2000 obliquity of the ecliptic
 	EarthR    = 6371.0
 	SolarR    = 695700.0
 )
@@ -66,10 +66,10 @@ type Orbit struct {
 	El, Rate [6]float64
 	EMB      bool // Earth: elements are of the Earth-Moon barycentre
 	// Circular orbits
-	A, Period    float64 // km, days (negative = retrograde)
-	Inc, Node    float64 // degrees
-	Phase        float64 // degrees at J2000
-	Equatorial   bool    // orbit referenced to parent's equator rather than the ecliptic
+	A, Period  float64 // km, days (negative = retrograde)
+	Inc, Node  float64 // degrees
+	Phase      float64 // degrees at J2000
+	Equatorial bool    // orbit referenced to parent's equator rather than the ecliptic
 }
 
 func solveKepler(M, e float64) float64 {
@@ -312,7 +312,7 @@ func (b *Body) relPos(t float64) Vec3 {
 
 type CatStar struct {
 	Name   string
-	Dir    Vec3 // unit vector from the Sun
+	Dir    Vec3    // unit vector from the Sun
 	Dist   float64 // km
 	AbsMag float64
 	Col    Col
@@ -542,16 +542,16 @@ func NewUniverse() *Universe {
 	// Stations (fictional) -------------------------------------------------
 	sol.add(earth, &Body{Name: "Meridian Station", Kind: KStation, Radius: 0.6, Mesh: StationMesh(0),
 		Orbit: Orbit{Kind: OCircular, A: 6378 + 420, Period: 92.68 / 1440, Inc: 51.6, Node: 40, Equatorial: true},
-		Wdot: 1.0, Desc: "Orbital trade hub, 420 km above Earth"}) // Wdot: spin, deg/s
+		Wdot:  1.0, Desc: "Orbital trade hub, 420 km above Earth"}) // Wdot: spin, deg/s
 	sol.add(moon, &Body{Name: "Selene Relay", Kind: KStation, Radius: 0.4, Mesh: StationMesh(1), Wdot: 2,
 		Orbit: Orbit{Kind: OCircular, A: 1737.4 + 110, Period: 0.0826, Inc: 85, Node: 10, Equatorial: true},
-		Desc: "Polar lunar orbit relay & refinery"})
+		Desc:  "Polar lunar orbit relay & refinery"})
 	sol.add(mars, &Body{Name: "Ares Gate", Kind: KStation, Radius: 0.6, Mesh: StationMesh(2), Wdot: 1.5,
 		Orbit: Orbit{Kind: OCircular, A: 3396.2 + 600, Period: 0.0905, Inc: 20, Node: 100, Equatorial: true},
-		Desc: "Gateway station in low Mars orbit"})
+		Desc:  "Gateway station in low Mars orbit"})
 	sol.add(sat, &Body{Name: "Cassini Deep", Kind: KStation, Radius: 0.6, Mesh: StationMesh(2), Wdot: 1.2,
 		Orbit: Orbit{Kind: OCircular, A: 160000, Period: 1.1, Inc: 0.3, Node: 0, Equatorial: true},
-		Desc: "Research outpost just outside the main rings"})
+		Desc:  "Research outpost just outside the main rings"})
 
 	// Cities on Earth
 	for _, c := range Cities {
@@ -703,9 +703,9 @@ func NewUniverse() *Universe {
 // distance ly, apparent V magnitude (from Earth), temperature.
 
 type catEntry struct {
-	n            string
-	ra, dec, ly  float64
-	v, temp      float64
+	n           string
+	ra, dec, ly float64
+	v, temp     float64
 }
 
 var brightStars = []catEntry{
