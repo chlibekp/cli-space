@@ -427,8 +427,10 @@ func (g *Game) startAudio(muted bool) {
 	}
 	g.Snd.stop = stop
 	g.Snd.ok = true
-	g.Snd.landed = g.Ship.Landed
-	g.Snd.qs = g.Ship.QS
+	if g.Ship != nil { // nil on the title screen
+		g.Snd.landed = g.Ship.Landed
+		g.Snd.qs = g.Ship.QS
+	}
 }
 
 func (g *Game) stopAudio() {

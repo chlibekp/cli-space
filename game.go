@@ -246,6 +246,7 @@ func (g *Game) Spawn(specIdx, loc int) {
 		s.Rel = V(AU, 0, 0)
 	}
 	g.camQ = s.Q
+	g.Snd.landed, g.Snd.qs = s.Landed, s.QS // no touchdown sound on spawn
 	g.Msg(fmt.Sprintf("%s ready. Press H for help.", s.Spec.Name))
 }
 
