@@ -390,6 +390,16 @@ func (g *Game) lookItem(f *Foot) int {
 	for i, it := range f.Host.Items {
 		v := it.Pos.Sub(eye)
 		d := v.Len()
+		if it.Kind == ItemButton {
+			// small targets: pick by aim, within arm's reach
+			c := v.Mul(1 / math.Max(d, 1e-6)).Dot(fw)
+			if d < 1.9 && c > 0.9985 {
+				if s := (1 - c) * 100; s < bd {
+					best, bd = i, s
+				}
+			}
+			continue
+		}
 		if d > it.Rad+0.6 {
 			continue
 		}
@@ -407,6 +417,9 @@ func (g *Game) lookItem(f *Foot) int {
 
 func (g *Game) itemLabel(f *Foot, i int) string {
 	it := f.Host.Items[i]
+	if it.Kind == ItemButton {
+		return g.buttonLabel(f.Host, f.Host.Buttons[it.Arg])
+	}
 	if it.Kind == ItemTram && f.St != nil && len(f.St.Trams) > 1 {
 		n := (it.Arg + 1) % len(f.St.Trams)
 		if n == 0 {
@@ -429,6 +442,8 @@ func (g *Game) interact() {
 		if f.Ship != nil {
 			g.takeSeat(f.Ship)
 		}
+	case ItemButton:
+		g.pressButton(f, f.Host.Buttons[it.Arg])
 	case ItemConsole:
 		if f.Ship != nil {
 			g.Ship = f.Ship

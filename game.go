@@ -798,9 +798,10 @@ func (g *Game) Update(dt float64) {
 	g.U.Update(g.SimT)
 	g.frameDt = dt
 	in := g.input()
-	if g.Paused || g.Foot != nil {
+	if g.Paused || g.Foot != nil || (s.ints != nil && s.ints.PowerOff) {
 		in = Input{}
 	}
+	g.updateShipFX(dt)
 	if g.Foot != nil {
 		g.updateFoot(dt)
 	} else if s.Docked != nil || (s.ints != nil && len(s.ints.Doors) > 0) {

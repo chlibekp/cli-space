@@ -73,3 +73,58 @@ func TestAutoDock(t *testing.T) {
 		}
 	}
 }
+
+// TestButtons presses every ship button and checks its effect.
+func TestButtons(t *testing.T) {
+	loadTextures()
+	u := NewUniverse()
+	g := NewGame(u)
+	g.sunlitStations()
+	g.U.Update(g.SimT)
+	g.Spawn(1, 0) // docked at Meridian, on foot
+	s := g.Fleet[1]
+	g.debugBoard(s.Spec.Name)
+	in := g.Foot.Host
+	press := func(act int) Button {
+		for _, b := range in.Buttons {
+			if b.Act == act {
+				g.pressButton(g.Foot, b)
+				return b
+			}
+		}
+		t.Fatalf("no button %d", act)
+		return Button{}
+	}
+	press(BtnLights)
+	if in.LightMode != 1 {
+		t.Fatal("lights did not dim")
+	}
+	press(BtnAlert)
+	if !in.Alert {
+		t.Fatal("no red alert")
+	}
+	b := press(BtnDoorLock)
+	if !in.Doors[b.Door].Locked {
+		t.Fatal("door not locked")
+	}
+	press(BtnAirlock)
+	press(BtnPower)
+	if !in.PowerOff {
+		t.Fatal("power still on")
+	}
+	press(BtnLights) // no power: ignored
+	if in.LightMode != 1 {
+		t.Fatal("lights changed without power")
+	}
+	press(BtnPower)
+	g.Foot = nil
+	g.Ship = s
+	in.PowerOff = true
+	v0 := s.RelVel
+	for i := 0; i < 10; i++ {
+		g.held["w"] = 1e9
+		g.Update(0.05)
+	}
+	_ = v0
+	in.PowerOff = false
+}

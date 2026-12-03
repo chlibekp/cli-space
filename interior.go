@@ -164,6 +164,7 @@ type Interior struct {
 	Airlock  Vec3 // ships: centre of the outer airlock door, floor + 1.1 m
 	AirFloor float64
 	Hangar   []HangarSlot // parked craft drawn as meshes
+	ifx
 
 	nodes  []bvhNode
 	idx    []int32

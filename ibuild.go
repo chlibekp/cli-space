@@ -151,7 +151,7 @@ func (b *IB) sign(c Vec3, n Vec3, text string, h float64, col Col) {
 	a := textMask(strings.ToUpper(text), 48)
 	asp := float64(a.Rect.Dx()) / float64(a.Rect.Dy())
 	w := h * asp
-	th := 0.06
+	th := math.Min(0.06, h*0.4)
 	var lo, hi Vec3
 	var face int8
 	switch {

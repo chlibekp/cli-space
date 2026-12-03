@@ -51,6 +51,7 @@ func main() {
 	cine := flag.Bool("cine", false, "start with the 2.39:1 cinema letterbox (F7 in game)")
 	noFX := flag.Bool("nofx", false, "turn off the film look: grade, streaks, grain, vignette (F8 in game)")
 	noHUD := flag.Bool("nohud", false, "photo mode: hide the HUD (F9 in game)")
+	shipFX := flag.String("shipfx", "", "with -aboard: ship state for screenshots: alert, dim, poweroff")
 	flag.Parse()
 	Post.NoHUD = *noHUD
 	Post.Letterbox, Post.On = *cine, !*noFX
@@ -139,6 +140,17 @@ func main() {
 		if shotHook != nil {
 			shotHook(g)
 		}
+		if *aboard != "" {
+			g.debugBoard(*aboard)
+			if g.Foot != nil {
+				in := g.Foot.Host
+				in.Alert = strings.Contains(*shipFX, "alert")
+				in.PowerOff = strings.Contains(*shipFX, "poweroff")
+				if strings.Contains(*shipFX, "dim") {
+					in.LightMode = 1
+				}
+			}
+		}
 		if *footYaw < 900 && g.Foot != nil {
 			g.Foot.Yaw = *footYaw * deg
 		}
@@ -150,10 +162,8 @@ func main() {
 		if *footPitch != 0 && g.Foot != nil {
 			g.Foot.Pitch = *footPitch * deg
 		}
-		if *aboard != "" {
-			g.debugBoard(*aboard)
-		}
 		g.bakeAllSync()
+		g.updateShipFX(0)
 		g.MapOpen = *mapView
 		g.layout()
 		g.U.Update(g.SimT)

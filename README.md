@@ -62,6 +62,12 @@ Moon is about 1.3 light-seconds away and Proxima Centauri is 4.24 light years.
   doors, stairs, windows onto space, signs, consoles and furniture. Walk with
   WASD and look with the mouse (or arrows), run, crouch and jump. Sit in any
   seat with `E`; the pilot seat gives you the controls again.
+- **Working buttons**: every ship has a control panel in the cockpit or on
+  the bridge (POWER, LIGHTS, ALERT, DOCK, LOCKS, AIRLOCK) and a panel beside
+  every bulkhead door (room lights and the door lock). Aim at a button and
+  press `E`. Switching power off kills the lights, screens and flight
+  controls; red alert pulses the lights and sounds a klaxon; the airlock
+  button cycles the outer door while docked.
 - **Space stations you can walk around**: Meridian Station has a 300 m
   concourse with shops, a food court, a skylight, a glass-floored observation
   gallery over Earth, and a 760 m pier with moving walkways and a tram to the

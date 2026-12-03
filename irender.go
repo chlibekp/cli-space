@@ -143,12 +143,22 @@ func (v *IView) shadeSurface(in *Interior, h iHit, b *IBox, p, d Vec3, depth int
 		dl, _, _ := in.lightAt(p.Add(n.Mul(0.01)), n, false, 0)
 		irr = dl.Add(in.Amb)
 	}
+	lk, lamp, scr := in.lighting(v.T)
+	irr = irr.MulC(lk)
+	switch b.Mat {
+	case MatLight, MatSign:
+		if b.Emit.R+b.Emit.G+b.Emit.B > 0 && !(b.Flags&FNoCollide != 0 && b.Max.Sub(b.Min).Len() < 0.12) {
+			emit = emit.Mul(lamp)
+		}
+	case MatScreen, MatHolo:
+		emit = emit.Mul(scr)
+	}
 	col := alb.MulC(irr).Add(emit)
 	if b.Decal >= 0 && h.face == b.DecalFace && int(b.Decal) < len(in.Decals) {
 		col = col.Add(decalAt(in, b, h.face, p, lo, hi))
 	}
 	if spec > 0 {
-		col = col.Add(v.highlights(in, b, p, n, d, spec, shin))
+		col = col.Add(v.highlights(in, b, p, n, d, spec, shin).MulC(lk))
 	}
 	if b.Gloss > 0 && depth == 0 && v.Reflect {
 		c := math.Abs(d.Dot(n))

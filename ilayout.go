@@ -47,6 +47,11 @@ type ShipLayout struct {
 }
 
 // BuildShipInterior lays out a ship's decks.
+type placed struct {
+	lo, hi Vec3
+	s      Section
+}
+
 func BuildShipInterior(spec *ShipSpec) *Interior {
 	L := spec.Layout
 	b := newIB(spec.Name)
@@ -54,10 +59,6 @@ func BuildShipInterior(spec *ShipSpec) *Interior {
 	in.Amb = RGB(0.035, 0.04, 0.05)
 	fl := L.Floor
 	y := L.Y0
-	type placed struct {
-		lo, hi Vec3
-		s      Section
-	}
 	var rooms []placed
 	for _, s := range L.Secs {
 		w, h := s.W, s.H
@@ -170,6 +171,7 @@ func BuildShipInterior(spec *ShipSpec) *Interior {
 		}
 	}
 	in.Spawn = V(0, ar.lo.Y+1.5, fl)
+	b.addShipButtons(rooms, fl, V((clo.X+chi.X)/2, chi.Y, fl+1.3), V(0, -1, 0))
 	return b.finish()
 }
 
