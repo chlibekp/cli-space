@@ -281,7 +281,7 @@ func (s *gpuState) render(f *gpuFrame, gw, gh int) *ebiten.Image {
 	if !f.post {
 		grain = 0
 	}
-	s.pass(post, s.final, map[string]any{"On": on, "Letter": letter, "Grain": float32(grain), "Seed": float32(s.seed)}, comp, bA, sB)
+	s.pass(post, s.final, map[string]any{"On": on, "Letter": letter, "Grain": float32(grain), "Seed": float32(s.seed), "Fade": float32(f.fade)}, comp, bA, sB)
 	s.maybeShot(post)
 	return post
 }

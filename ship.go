@@ -56,15 +56,16 @@ type Ship struct {
 	Q      Quat
 	AngVel Vec3 // body rates: X pitch, Y roll, Z yaw (rad/s)
 
-	Throttle float64 // -0.35..1
-	Coupled  bool
-	NavMode  bool
-	Boosting bool
-	Landed   bool
-	landLoc  Vec3 // body-fixed landing position
-	landQ    Quat // orientation relative to body frame
-	Fuel     float64
-	Hull     float64
+	Throttle  float64 // -0.35..1
+	Coupled   bool
+	NavMode   bool
+	Boosting  bool
+	Landed    bool
+	landLoc   Vec3 // body-fixed landing position
+	landQ     Quat // orientation relative to body frame
+	airLanded bool // airlock state was last synced for a landed ship
+	Fuel      float64
+	Hull      float64
 
 	QS         QState
 	QTimer     float64
@@ -261,6 +262,7 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 	// ---------------- landed
 	if s.Landed {
 		b := s.Ref
+		s.settleLanded()
 		s.Rel = b.LocalToWorld(s.landLoc)
 		s.RelVel = b.AZ.Mul(b.Omega).Cross(s.Rel)
 		s.Frame = s.RelVel
@@ -433,6 +435,22 @@ func (s *Ship) coast(simDt float64) {
 	s.Thrust = Vec3{}
 }
 
+// rideHeight is how far above the ground the ship's origin rests when landed
+// (km): the bottom of the hull clears the ground by a hover gap.
+func (s *Ship) rideHeight() float64 {
+	return (-meshMinZ(s.Mesh) + clamp(0.01*s.Spec.Length+1.2, 1.5, 6)) / 1000
+}
+
+// settleLanded keeps a landed ship resting on the ground (terrain detail may
+// arrive after touchdown, and start locations give only the place).
+func (s *Ship) settleLanded() {
+	b := s.Ref
+	if gr := b.GroundRadius(b.LocalToWorld(s.landLoc)) + s.rideHeight(); math.Abs(s.landLoc.Len()-gr) > 0.0002 {
+		s.landLoc = s.landLoc.Norm().Mul(gr)
+		s.Rel = b.LocalToWorld(s.landLoc)
+	}
+}
+
 func (s *Ship) checkGround(g *Game) bool {
 	b := s.Ref
 	if b.Kind == KStar {
@@ -448,7 +466,7 @@ func (s *Ship) checkGround(g *Game) bool {
 	if b.Kind == KStation || b.Kind == KCity {
 		return false
 	}
-	surf := b.GroundRadius(s.Rel) + s.Spec.Length*0.0002
+	surf := b.GroundRadius(s.Rel) + s.rideHeight()
 	r := s.Rel.Len()
 	if r >= surf {
 		return false

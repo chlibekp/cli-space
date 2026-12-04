@@ -25,7 +25,8 @@ type gpuFrame struct {
 	cam    gpuCam
 	earth  gpuEarth
 	glare  []sunGlare
-	glow   Col // re-entry glow
+	glow   Col     // re-entry glow
+	fade   float64 // 0 normal .. 1 black (stepping through the airlock)
 	post   bool
 	letter bool
 }
@@ -342,6 +343,7 @@ func gpuFill(r *Renderer, f *gpuFrame) {
 	f.earth = r.G.earth
 	f.glare = append(f.glare[:0], r.G.glare...)
 	f.glow = r.G.glow
+	f.fade = r.G.fade
 	f.post = Post.On
 	f.letter = Post.Letterbox
 }

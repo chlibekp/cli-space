@@ -410,33 +410,17 @@ func angWrap(a float64) float64 {
 
 // surfaceHeight is used for bump mapping (relative units).
 func surfaceHeight(b *Body, p Vec3, fp float64) float64 {
+	h, _ := craterField(b, p, fp, false)
+	return h + surfaceNoise(b, p, fp)
+}
+
+// surfaceNoise is the relief apart from the craters.
+func surfaceNoise(b *Body, p Vec3, fp float64) float64 {
 	switch b.Surf {
 	case SMoon, SMercury, SCallisto, SRocky, SIcy, SCharon, SIapetus, SGanymede:
-		h := 0.0
-		amp := 0.05
-		f := 3.0
-		seed := b.Seed + int(b.Surf)*7
-		for i := 0; i < 8; i++ {
-			if 1/f < fp*2 {
-				break
-			}
-			h += Craters(p, f, seed+i) * amp
-			f *= 2.7
-			amp /= 2.4
-		}
-		h += FBM(p.Mul(20), octFor(fp, 20, 8), 2, 0.5) * 0.004
-		return h
+		return FBM(p.Mul(20), octFor(fp, 20, 8), 2, 0.5) * 0.004
 	case SMars:
 		h := Ridged(p.Mul(3), octFor(fp, 3, 9)) * 0.004
-		f, amp := 6.0, 0.012
-		for i := 0; i < 6; i++ {
-			if 1/f < fp*2 {
-				break
-			}
-			h += Craters(p, f, 40+i) * amp
-			f *= 2.8
-			amp /= 2.6
-		}
 		// Olympus Mons
 		d := angDist(p, 18.65, -133.8)
 		if d < 6 {
@@ -461,6 +445,64 @@ func surfaceHeight(b *Body, p Vec3, fp float64) float64 {
 		return FBM(p.Mul(8), octFor(fp, 8, 8), 2, 0.5) * 0.002
 	}
 	return 0
+}
+
+// craterField sums the crater octaves of a cratered world down to about two
+// pixel footprints (or a few decimetres, close to the ground), with the
+// gradient (with respect to p) when grad is set. Small craters are shallower
+// than the big ones' scaling would make them, as on a regolith plain.
+func craterField(b *Body, p Vec3, fp float64, grad bool) (float64, Vec3) {
+	var f, amp, lac, div float64
+	var seed, n int
+	switch b.Surf {
+	case SMoon, SMercury, SCallisto, SRocky, SIcy, SCharon, SIapetus, SGanymede:
+		f, amp, lac, div, seed, n = 3, 0.05, 2.7, 2.4, b.Seed+int(b.Surf)*7, 8
+	case SMars:
+		f, amp, lac, div, seed, n = 6, 0.012, 2.8, 2.6, 40, 6
+	default:
+		return 0, Vec3{}
+	}
+	// metre-scale octaves: down to ~0.3 m
+	fine := n + int(math.Log(max(b.Radius*1000/0.3/(f*math.Pow(lac, float64(n))), 1))/math.Log(lac))
+	h := 0.0
+	var g Vec3
+	for i := 0; i < fine; i++ {
+		if 1/f < fp*2 {
+			break
+		}
+		if grad {
+			v, gv := CratersGrad(p, f, seed+i)
+			h += v * amp
+			g = g.Add(gv.Mul(amp))
+		} else {
+			h += Craters(p, f, seed+i) * amp
+		}
+		f *= lac
+		if i < n-1 {
+			amp /= div
+		} else {
+			amp /= div * 1.25
+		}
+	}
+	return h, g
+}
+
+// surfaceDetail adds regolith mottling to cratered and rocky
+// ground seen from a few metres up (fpm: footprint in metres).
+func surfaceDetail(b *Body, p Vec3, fpm float64, alb Col) Col {
+	if fpm > 30 {
+		return alb
+	}
+	switch b.Surf {
+	case SMoon, SMercury, SCallisto, SRocky, SIcy, SCharon, SIapetus, SGanymede, SMars:
+	default:
+		return alb
+	}
+	q := p.Mul(b.Radius * 1000) // metres
+	k := smoothstep(30, 4, fpm)
+	m := FBM(q.Mul(1/9.0).Add(V(3.1, 7.7, 1.3)), octFor(fpm, 1/9.0, 6), 2, 0.5)
+	a := 1 + k*0.38*m
+	return alb.Mul(a)
 }
 
 func hasBump(s SurfType) bool {

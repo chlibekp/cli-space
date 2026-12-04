@@ -33,6 +33,8 @@ type MeshInst struct {
 }
 
 type Renderer struct {
+	shMu   sync.Mutex     // guards shMap
+	shMap  *shipShadowMap // the player's ship seen from the sun
 	W, H   int
 	Aspect float64 // pixel height / width
 	FB     []Col
@@ -158,7 +160,7 @@ func (r *Renderer) Render() {
 	r.computeExposure()
 	curGround = nil
 	r.gpuOn = r.gpuActive()
-	r.G.earth.On, r.G.ov, r.G.glow, r.G.glare = false, false, Col{}, r.G.glare[:0]
+	r.G.earth.On, r.G.ov, r.G.glow, r.G.glare, r.G.fade = false, false, Col{}, r.G.glare[:0], 0
 	r.drawBackground()
 	r.drawBodies()
 	if r.QTEffect > 0.01 {
@@ -1001,6 +1003,7 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 	fp := t * r.pixAng / bc.R
 	ndlG := nG.Dot(L)
 	smp := surfaceSample(b, nL, fp, r.T, ndlG)
+	smp.Albedo = surfaceDetail(b, nL, fp*bc.R*1000, smp.Albedo)
 	n := nG
 	tShadow := 1.0
 	skyOcc := 1.0
@@ -1038,10 +1041,13 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 		}
 		t1 = t1.Norm()
 		t2 := nL.Cross(t1)
-		h0 := surfaceHeight(b, nL, fp)
-		h1 := surfaceHeight(b, nL.Add(t1.Mul(e)).Norm(), fp)
-		h2 := surfaceHeight(b, nL.Add(t2.Mul(e)).Norm(), fp)
-		g := t1.Mul((h1 - h0) / e).Add(t2.Mul((h2 - h0) / e))
+		// craters have an exact gradient; the rest by differences
+		_, gc := craterField(b, nL, fp, true)
+		g := gc.Sub(nL.Mul(gc.Dot(nL)))
+		h0 := surfaceNoise(b, nL, fp)
+		h1 := surfaceNoise(b, nL.Add(t1.Mul(e)).Norm(), fp)
+		h2 := surfaceNoise(b, nL.Add(t2.Mul(e)).Norm(), fp)
+		g = g.Add(t1.Mul((h1 - h0) / e).Add(t2.Mul((h2 - h0) / e)))
 		strength := 1.0
 		if b.Surf == SEarth {
 			strength = 0.8
@@ -1063,6 +1069,10 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 		}
 	}
 	shadow := r.eclipse(bc, pS, nG) * tShadow
+	if b.Surf != SEarth && r.Player.On && fp*bc.R < 0.05 && ndl > 0 {
+		// the landed ship's shadow (on Earth the near-ground pass does it)
+		shadow *= r.playerShadow(d.Mul(t).Add(nG.Mul(0.0003)), L)
+	}
 	if b.Ring != nil {
 		// ring shadow on the planet
 		if math.Abs(bc.LS.Z) > 1e-6 {

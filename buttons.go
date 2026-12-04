@@ -242,7 +242,7 @@ func (g *Game) pressButton(f *Foot, bt Button) {
 			g.Msg("All interior doors unlocked.")
 		}
 	case BtnAirlock:
-		if f.Ship == nil || f.Ship.Docked == nil {
+		if f.Ship == nil || (f.Ship.Docked == nil && !canGoOutside(f.Ship)) {
 			g.Msg("Outer door stays sealed: there is vacuum outside.")
 			g.Sfx(sfxWarn, 0.5)
 			return

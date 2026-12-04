@@ -88,7 +88,15 @@ Moon is about 1.3 light-seconds away and Proxima Centauri is 4.24 light years.
   every bulkhead door (room lights and the door lock). Aim at a button and
   press `E`. Switching power off kills the lights, screens and flight
   controls; red alert pulses the lights and sounds a klaxon; the airlock
-  button cycles the outer door while docked.
+  button cycles the outer door while docked or landed.
+- **Walking on planets and moons**: land anywhere solid and the outer airlock
+  door opens. Walk through it and you climb down onto the ground beside your
+  ship: stroll around it, under it and away across the terrain, with the
+  gravity of the world you are on (jumps go six times as high on the Moon).
+  Close to the ground the Moon, Mars and the other rocky worlds break up into
+  craters down to the size of a footstep, and the ship casts its shadow.
+  Walk back to the hatch and press `E` to climb aboard. The London Heathrow
+  start puts you landed on the airfield, ready to step out.
 - **Space stations you can walk around**: Meridian Station has a 300 m
   concourse with shops, a food court, a skylight, a glass-floored observation
   gallery over Earth, and a 760 m pier with moving walkways and a tram to the
@@ -246,6 +254,7 @@ Useful flags:
 | `-term` | draw in the terminal instead of opening a window |
 | `-ship 1 -near London -alt 1.5` | start 1.5 km above a city |
 | `-near Earth -lat 48.853 -lon 2.302 -alt 0.17 -hdg 315 -tilt 2` | start at a place, heading 315° (here: the Eiffel Tower) |
+| `-ship 1 -near Moon -lat 10 -lon 60 -alt 0.05 -outside` | land where you are and start on foot outside the ship |
 
 Start locations: docked at Meridian Station (on foot in the concourse), Meridian
 Station (Earth orbit), Selene Relay (Moon), Ares Gate (Mars), Cassini Deep
@@ -277,6 +286,7 @@ ON FOOT
   W A S D      walk                 mouse / arrows / IJKL   look
   Shift or V   run                  Space jump     C crouch
   E            use: doors, seats, pilot seat, consoles, fleet terminal, tram
+               landed: walk out through the airlock; E at the hatch to board
 SHIP SYSTEMS
   Z / F4       systems console (Tab / 1-6 pages, ↑↓ select, ←→ adjust,
                Enter toggle; flight keys keep working while it is open)

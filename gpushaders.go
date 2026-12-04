@@ -1189,6 +1189,7 @@ var On float
 var Letter float
 var Grain float
 var Seed float
+var Fade float
 ` + gpuCommonKage + `
 func sc(p vec2) vec3 {
 	ss := imageSrc0Size()
@@ -1259,7 +1260,7 @@ func Fragment(dst vec4, src vec2, color vec4) vec4 {
 	qp := gp / 4
 	bl := bil1(qp)
 	if On == 0 {
-		return vec4(srgb(aces(c+bl*0.9)), 1)
+		return vec4(srgb(aces(c+bl*0.9))*(1-Fade), 1)
 	}
 	cc := sz / 2
 	dv := (gp - cc) / length(cc)
@@ -1282,6 +1283,6 @@ func Fragment(dst vec4, src vec2, color vec4) vec4 {
 	c = scurve(l + (c-l)*1.12)
 	n := fract(sin(dot(gp+vec2(Seed, Seed*0.37), vec2(12.9898, 78.233)))*43758.5453) - 0.5
 	c += n * Grain * sqrt(clamp(l, 0, 1)) * (1 - 0.7*l)
-	return vec4(srgb(c), 1)
+	return vec4(srgb(c)*(1-Fade), 1)
 }
 `

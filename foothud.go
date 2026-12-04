@@ -14,9 +14,15 @@ func (g *Game) drawFootHUD() {
 	W, H := g.T.Cols, g.T.Rows
 	cx, cy := W/2, H/2
 	// crosshair
-	if f.look >= 0 {
+	board := g.nearHatch(f)
+	if f.look >= 0 || board {
 		ov.Set(cx, cy, '◦', cGood)
-		label := g.itemLabel(f, f.look)
+		label := ""
+		if board {
+			label = "Climb aboard the " + f.Ship.Spec.Name
+		} else {
+			label = g.itemLabel(f, f.look)
+		}
 		txt := "E  " + label
 		x := cx - len([]rune(txt))/2
 		ov.Fill(x-2, cy+2, x+len([]rune(txt))+2, cy+3, cPanel)
@@ -29,6 +35,16 @@ func (g *Game) drawFootHUD() {
 	place := ""
 	sub := ""
 	switch {
+	case f.Out != nil:
+		b := f.Out
+		place = b.Name
+		lat, lon := latLon(b, f.oLoc)
+		alt := (f.oLoc.Len() - b.SurfaceRadius(b.LocalToWorld(f.oLoc))) * 1000
+		sub = fmt.Sprintf("%s  %.0f m  %.2f g", fmtLatLon(lat, lon), alt, gravityAt(b, f.oLoc)/9.80665)
+		if f.Ship != nil {
+			d := localToShip(f.Ship, f.oLoc)
+			sub += fmt.Sprintf("  ·  %s %.0f m", f.Ship.Spec.Name, math.Hypot(d.X, d.Y))
+		}
 	case f.Ship != nil:
 		place = f.Ship.Spec.Name
 		switch {

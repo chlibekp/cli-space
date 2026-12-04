@@ -243,6 +243,7 @@ func (g *Game) Spawn(specIdx, loc int) {
 		bq := QFromBasis(e.AX, e.AY, e.AZ)
 		s.landQ = bq.Conj().Mul(q).Norm()
 		s.Q = q
+		s.settleLanded() // on the ground, not the ellipsoid
 		g.Target = u.Find("Meridian Station")
 	case 5, 6:
 		name := "Proxima b"

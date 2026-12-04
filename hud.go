@@ -724,6 +724,8 @@ var helpLines = []string{
 	"  On foot      WASD walk, mouse or arrows/IJKL look, Shift (V) run,",
 	"               Space jump, C crouch, E use doors, consoles, trams, terminals",
 	"               Fleet terminals at the gates call any of your ships",
+	"  Landed       walk out of the airlock onto the planet or moon;",
+	"               E by the hatch to climb back aboard",
 	"SHIP SYSTEMS",
 	"  Z / F4       systems console: power, propulsion, thermal, quantum, nav",
 	"               (Tab or 1-6 page, ↑↓ select, ←→ adjust, Enter toggle)",

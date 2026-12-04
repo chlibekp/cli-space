@@ -67,6 +67,7 @@ type PlayerInfo struct {
 }
 
 type groundCtx struct {
+	r              *Renderer
 	b              *Body
 	G              Vec3 // camera ground point relative to the centre (world, km)
 	E, N, U        Vec3
@@ -291,6 +292,7 @@ func (r *Renderer) setupGround(bc *bodyCtx) {
 
 	// the player's ship: shadow and landing lamp
 	gc.player = r.Player
+	gc.r = r
 	gc.lampK = 0
 	if gc.player.On && gc.player.M != nil {
 		gc.shipR = gc.player.M.Radius * 0.001 * 1.05
@@ -433,6 +435,23 @@ func makeBlock(i, j int, u, X, Y float64, river bool) gBlk {
 	return b
 }
 
+// airfields are kept clear of the procedural city, so ships landing there
+// (and people walking from them) find open ground.
+var airfields = []struct{ lat, lon, r float64 }{
+	{51.47, -0.45, 1.6}, // London Heathrow, the start location
+}
+
+func onAirfield(lat, lon float64) bool {
+	for _, a := range airfields {
+		dy := (lat - a.lat) * 111.195
+		dx := angWrap(lon-a.lon) * 111.195 * math.Cos(lat*deg)
+		if dx*dx+dy*dy < a.r*a.r {
+			return true
+		}
+	}
+	return false
+}
+
 func (gc *groundCtx) buildCache() {
 	ci := int(math.Floor(gc.X0 / gB))
 	cj := int(math.Floor(gc.Y0 / gB))
@@ -474,6 +493,10 @@ func (gc *groundCtx) buildCache() {
 				u = 0
 			}
 			gc.blk[jj*size+ii] = makeBlock(i, j, u, X, Y, true)
+			if onAirfield(lat, lon) {
+				b := &gc.blk[jj*size+ii]
+				b.kind, b.nx, b.ny, b.maxH, b.river, b.tower = luRural, 0, 0, 0, false, -1
+			}
 			if rl := reliefAt(lat, lon); rl > 260 {
 				b := &gc.blk[jj*size+ii]
 				b.river, b.dry, b.alp = false, true, rl > 500
@@ -1025,16 +1048,122 @@ func (gc *groundCtx) shipShadow(p Vec3) float64 {
 	if s <= 0 || v.Sub(gc.L.Mul(s)).Len2() > gc.shipR*gc.shipR {
 		return 1
 	}
-	iq := pl.Q.Conj()
-	o := iq.Rotate(p.Sub(pl.Pos)).Mul(1000)
-	dd := iq.Rotate(gc.L)
-	for k := range pl.M.Tris {
-		t := &pl.M.Tris[k]
-		if rayTri(o, dd, t.A, t.B, t.C) {
-			return 0.12
+	if gc.r.shadowMap(pl.M, pl.Q, gc.L).lit(pl.Q.Conj().Rotate(p.Sub(pl.Pos)).Mul(1000)) {
+		return 1
+	}
+	return 0.12
+}
+
+// playerShadow tests the sun ray (direction L) from p (camera-relative km)
+// against the player's ship.
+func (r *Renderer) playerShadow(p, L Vec3) float64 {
+	pl := r.Player
+	if !pl.On || pl.M == nil {
+		return 1
+	}
+	rad := pl.M.Radius * 0.001 * 1.05
+	v := pl.Pos.Sub(p)
+	s := v.Dot(L)
+	if s <= 0 || v.Sub(L.Mul(s)).Len2() > rad*rad {
+		return 1
+	}
+	if r.shadowMap(pl.M, pl.Q, L).lit(pl.Q.Conj().Rotate(p.Sub(pl.Pos)).Mul(1000)) {
+		return 1
+	}
+	return 0
+}
+
+// shipShadowMap is the player's ship seen from the sun: for each cell of a
+// grid across the sun's rays, how far sunward the hull reaches. A point is in
+// the ship's shadow when hull lies on its sunward side in its cell.
+type shipShadowMap struct {
+	m    *Mesh
+	q    Quat
+	l    Vec3 // sun direction (world)
+	L    Vec3 // sun direction (ship frame)
+	u, v Vec3
+	n    int
+	cell float64
+	half float64
+	top  []float32
+}
+
+// shadowMap returns the shadow map for mesh m with rotation q under the sun
+// direction L, rebuilding it when they changed.
+func (r *Renderer) shadowMap(m *Mesh, q Quat, L Vec3) *shipShadowMap {
+	r.shMu.Lock()
+	defer r.shMu.Unlock()
+	sm := r.shMap
+	if sm != nil && sm.m == m && sm.q == q && sm.l.Sub(L).Len2() < 1e-10 {
+		return sm
+	}
+	if sm == nil || sm.m != m {
+		sm = &shipShadowMap{}
+	}
+	sm.m, sm.q, sm.l = m, q, L
+	Ls := q.Conj().Rotate(L).Norm()
+	sm.L = Ls
+	sm.u = Ls.Cross(V(0, 0, 1))
+	if sm.u.Len2() < 1e-6 {
+		sm.u = Ls.Cross(V(1, 0, 0))
+	}
+	sm.u = sm.u.Norm()
+	sm.v = Ls.Cross(sm.u)
+	sm.half = m.Radius * 1.05
+	sm.n = clampI(int(2*sm.half/0.12), 16, 768)
+	sm.cell = 2 * sm.half / float64(sm.n)
+	if len(sm.top) != sm.n*sm.n {
+		sm.top = make([]float32, sm.n*sm.n)
+	}
+	for i := range sm.top {
+		sm.top[i] = -1e9
+	}
+	put := func(x, y, z float64) {
+		i, j := int((x+sm.half)/sm.cell), int((y+sm.half)/sm.cell)
+		if i < 0 || j < 0 || i >= sm.n || j >= sm.n {
+			return
+		}
+		k := j*sm.n + i
+		sm.top[k] = max(sm.top[k], float32(z))
+	}
+	for _, t := range m.Tris {
+		var px, py, pz [3]float64
+		for k, p := range [3]Vec3{t.A, t.B, t.C} {
+			px[k], py[k], pz[k] = p.Dot(sm.u), p.Dot(sm.v), p.Dot(Ls)
+			put(px[k], py[k], pz[k])
+		}
+		x0, x1 := min(px[0], min(px[1], px[2])), max(px[0], max(px[1], px[2]))
+		y0, y1 := min(py[0], min(py[1], py[2])), max(py[0], max(py[1], py[2]))
+		den := (py[1]-py[2])*(px[0]-px[2]) + (px[2]-px[1])*(py[0]-py[2])
+		if math.Abs(den) < 1e-9 {
+			continue
+		}
+		for j := int((y0 + sm.half) / sm.cell); j <= int((y1+sm.half)/sm.cell); j++ {
+			cy := (float64(j)+0.5)*sm.cell - sm.half
+			for i := int((x0 + sm.half) / sm.cell); i <= int((x1+sm.half)/sm.cell); i++ {
+				cx := (float64(i)+0.5)*sm.cell - sm.half
+				a := ((py[1]-py[2])*(cx-px[2]) + (px[2]-px[1])*(cy-py[2])) / den
+				b := ((py[2]-py[0])*(cx-px[2]) + (px[0]-px[2])*(cy-py[2])) / den
+				c := 1 - a - b
+				if a < -0.01 || b < -0.01 || c < -0.01 {
+					continue
+				}
+				put(cx, cy, a*pz[0]+b*pz[1]+c*pz[2])
+			}
 		}
 	}
-	return 1
+	r.shMap = sm
+	return sm
+}
+
+// lit says whether a point (ship frame, m) sees the sun past the hull.
+func (sm *shipShadowMap) lit(o Vec3) bool {
+	i := int((o.Dot(sm.u) + sm.half) / sm.cell)
+	j := int((o.Dot(sm.v) + sm.half) / sm.cell)
+	if i < 0 || j < 0 || i >= sm.n || j >= sm.n {
+		return true
+	}
+	return float64(sm.top[j*sm.n+i]) <= o.Dot(sm.L)
 }
 
 func rayTri(o, d, a, b, c Vec3) bool {

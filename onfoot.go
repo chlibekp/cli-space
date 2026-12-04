@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 )
 
 // Walking around: the player's body inside a ship or station interior.
@@ -28,6 +29,11 @@ type Foot struct {
 	Menu     int // 0 none, 1 fleet terminal
 	lastZone string
 	stepT    float64
+
+	// outside on a planet or moon (nil: inside Host)
+	Out   *Body
+	oLoc  Vec3 // feet, body-fixed (km)
+	hatch Vec3 // where the player stepped out, ship frame (m)
 }
 
 const (
@@ -113,7 +119,15 @@ func (g *Game) updateFoot(dt float64) {
 	in := f.Host
 	h := g.held_
 	bakePrio.Store(in)
-	g.updateDoors(f)
+	if f.Ship != nil {
+		g.syncAirlock(f.Ship)
+	}
+	if f.Out != nil {
+		// nobody inside: the doors close behind you
+		g.doorsFor(in, V(1e5, 1e5, 1e5), dt)
+	} else {
+		g.updateDoors(f)
+	}
 	if f.Fade > 0 || f.fadeTo != nil {
 		if f.fadeTo != nil {
 			f.Fade += dt * 3
@@ -175,7 +189,7 @@ func (g *Game) updateFoot(dt float64) {
 	if f.Crouch {
 		ct = 1
 		speed = 2.0
-	} else if f.crouch > 0 {
+	} else if f.crouch > 0 && f.Out == nil {
 		// stand up only if there is room
 		lo := V(f.Pos.X-footR, f.Pos.Y-footR, f.Pos.Z+0.02)
 		hi := V(f.Pos.X+footR, f.Pos.Y+footR, f.Pos.Z+footH)
@@ -191,6 +205,10 @@ func (g *Game) updateFoot(dt float64) {
 	want := fw.Mul(mv.Y).Add(rt.Mul(mv.X))
 	if want.Len2() > 0 {
 		want = want.Norm().Mul(speed)
+	}
+	if f.Out != nil {
+		g.updateOutdoor(f, want, dt)
+		return
 	}
 	k := 12.0
 	if !f.Ground {
@@ -308,11 +326,18 @@ func (g *Game) crossPortals(f *Foot) {
 			continue
 		}
 		l := in.Links[b.Link]
-		if !l.On || l.To == nil {
+		outside := (!l.On || l.To == nil) && f.Ship != nil && f.Ship.ints == in && canGoOutside(f.Ship)
+		if (!l.On || l.To == nil) && !outside {
 			continue
 		}
 		if c.X < b.Min.X || c.X > b.Max.X || c.Y < b.Min.Y || c.Y > b.Max.Y || c.Z < b.Min.Z-0.5 || c.Z > b.Max.Z {
 			continue
+		}
+		if outside {
+			if f.fadeTo == nil {
+				f.fadeTo = func() { g.stepOutside(f) }
+			}
+			return
 		}
 		fw := l.X.Dir(V(math.Sin(f.Yaw), math.Cos(f.Yaw), 0))
 		f.Pos = l.X.Point(f.Pos)
@@ -433,6 +458,14 @@ func (g *Game) itemLabel(f *Foot, i int) string {
 // interact uses the thing under the crosshair.
 func (g *Game) interact() {
 	f := g.Foot
+	if f.Out != nil {
+		if g.nearHatch(f) && f.fadeTo == nil {
+			f.fadeTo = func() { g.boardShip(f) }
+		} else if f.fadeTo == nil {
+			g.Msg("Walk back to the hatch of the " + f.Ship.Spec.Name + " to climb aboard")
+		}
+		return
+	}
 	if f.look < 0 {
 		return
 	}
@@ -577,15 +610,21 @@ func (g *Game) footKeyDown(ev Event) bool {
 
 func (g *Game) renderFoot(dt float64) {
 	f := g.Foot
-	hp, hq := g.hostPose(f)
-	var skip *Mesh
-	if f.Ship != nil {
-		skip = f.Ship.Mesh
+	if f.Out != nil {
+		g.renderOutdoor()
 	} else {
-		skip = f.St.Body.Mesh
+		hp, hq := g.hostPose(f)
+		var skip *Mesh
+		if f.Ship != nil {
+			skip = f.Ship.Mesh
+		} else {
+			skip = f.St.Body.Mesh
+		}
+		g.renderIndoor(f.Host, hp, hq, f.eye(), f.basis(), skip, f.Ship)
 	}
-	g.renderIndoor(f.Host, hp, hq, f.eye(), f.basis(), skip, f.Ship)
-	if f.Fade > 0 {
+	if f.Fade > 0 && g.R.gpuOn {
+		g.R.G.fade = f.Fade
+	} else if f.Fade > 0 {
 		k := float32(1 - f.Fade)
 		for i := range g.R.FB {
 			c := &g.R.FB[i]
@@ -653,9 +692,15 @@ func (g *Game) renderIndoor(in *Interior, hp Vec3, hq Quat, eye Vec3, lq Quat, s
 	r.Skip = nil
 }
 
-var meshZCache = map[*Mesh]float64{}
+var (
+	meshZMu    sync.Mutex
+	meshZCache = map[*Mesh]float64{}
+)
 
+// meshMinZ is the lowest point of a mesh (its own units).
 func meshMinZ(m *Mesh) float64 {
+	meshZMu.Lock()
+	defer meshZMu.Unlock()
 	if z, ok := meshZCache[m]; ok {
 		return z
 	}

@@ -50,12 +50,13 @@ func main() {
 	hdg := flag.Float64("hdg", 999, "with -near: ship heading in degrees from north (and -tilt)")
 	tilt := flag.Float64("tilt", 15, "with -hdg: degrees the nose points below the horizon")
 	footPitch := flag.Float64("pitch", 0, "with -shot on foot: view pitch in degrees")
-	footAt := flag.String("at", "", "with -shot on foot: feet position x,y,z in metres (host local)")
+	footAt := flag.String("at", "", "on foot: feet position x,y,z in metres (host local; with -outside x,y in ship metres)")
 	aboard := flag.String("aboard", "", "with -shot: put the player on foot aboard this fleet ship (name)")
 	simS := flag.Float64("sim", 0, "with -shot: simulate this many seconds of flight first (throttle up, then coast)")
 	cine := flag.Bool("cine", false, "start with the 2.39:1 cinema letterbox (F7 in game)")
 	noFX := flag.Bool("nofx", false, "turn off the film look: grade, streaks, grain, vignette (F8 in game)")
 	noHUD := flag.Bool("nohud", false, "photo mode: hide the HUD (F9 in game)")
+	outside := flag.Bool("outside", false, "with -ship: land the ship where it is and start outside it (-at x,y: a spot in ship metres)")
 	shipFX := flag.String("shipfx", "", "with -aboard: ship state for screenshots: alert, dim, poweroff")
 	flag.Parse()
 	Post.NoHUD = *noHUD
@@ -111,6 +112,9 @@ func main() {
 				if b := u.Find(*target); b != nil {
 					g.Target = b
 				}
+			}
+			if *outside && *shot == "" {
+				g.debugOutside(*footAt)
 			}
 		} else {
 			g.Title = true
@@ -173,6 +177,15 @@ func main() {
 		if *footPitch != 0 && g.Foot != nil {
 			g.Foot.Pitch = *footPitch * deg
 		}
+		if *outside {
+			g.debugOutside(*footAt)
+			if g.Foot != nil {
+				if *footYaw < 900 {
+					g.Foot.Yaw = *footYaw * deg
+				}
+				g.Foot.Pitch = *footPitch * deg
+			}
+		}
 		g.bakeAllSync()
 		g.updateShipFX(0)
 		g.MapOpen = *mapView
@@ -206,6 +219,14 @@ func main() {
 			if *conPage > 0 {
 				g.Con.Open = true
 				g.Con.Page = clampI(*conPage-1, 0, numPages-1)
+			}
+			if g.Foot != nil && g.Foot.Out != nil {
+				// a first frame makes the near-ground context; then settle
+				// the feet onto what it shows (roofs, 3D ground)
+				g.RenderFrame(0.03)
+				for i := 0; i < 20; i++ {
+					g.updateFoot(0.03)
+				}
 			}
 			g.RenderFrame(0.03)
 			if g.Con.Open {
