@@ -222,7 +222,7 @@ func (r *Renderer) setupGround(bc *bodyCtx) {
 	gc.E = east
 	gc.N = up.Cross(east).Norm()
 	gc.ref = regionRef(gc.camLat)
-	gc.sx = math.Cos(gc.ref*deg) / math.Max(math.Cos(gc.camLat*deg), 0.01)
+	gc.sx = math.Cos(gc.ref*deg) / max(math.Cos(gc.camLat*deg), 0.01)
 
 	// nearby cities (urban density kernels and street-grid rotation)
 	gc.cities = gc.cities[:0]
@@ -242,10 +242,10 @@ func (r *Renderer) setupGround(bc *bodyCtx) {
 	gc.osm = nil
 	gc.topH = 420
 	if !dbgFlags["noosm"] {
-		if c := nearOSMCity(gc.camLat, gc.camLon, math.Max(20000, gc.hc*8)); c != nil {
+		if c := nearOSMCity(gc.camLat, gc.camLon, max(20000, gc.hc*8)); c != nil {
 			c.setFrame(gc.rot, gc.ref)
 			gc.osm = c
-			gc.topH = math.Max(420, c.maxH+5)
+			gc.topH = max(420, c.maxH+5)
 			gc.osmB = 0
 			if gc.tg != nil {
 				gc.osmB = osmBase(c.lat0, c.lon0)
@@ -273,7 +273,7 @@ func (r *Renderer) setupGround(bc *bodyCtx) {
 	shadow := r.eclipse(bc, gS, gc.U)
 	horizon := smoothstep(-0.03, 0.04, lu)
 	gc.sunC = direct.Mul(shadow * horizon)
-	gc.skyC = bc.sunCol.MulC(RGB(0.72, 0.86, 1.15)).Mul(0.3 * smoothstep(-0.2, 0.25, lu) * math.Max(shadow, 0.3))
+	gc.skyC = bc.sunCol.MulC(RGB(0.72, 0.86, 1.15)).Mul(0.3 * smoothstep(-0.2, 0.25, lu) * max(shadow, 0.3))
 	gc.night = smoothstep(0.06, -0.1, lu)
 	gc.cloudSh = 1
 	if bc.clouds && lu > 0 {
@@ -306,7 +306,7 @@ func (r *Renderer) setupGround(bc *bodyCtx) {
 	// trace in 3D only while buildings are a few pixels or more; beyond, the
 	// block averages of the 2D cover take over
 	gc.maxT = clamp(16/r.pixAng, 900, 7000)
-	gc.on3D = gc.hc-gc.hg < math.Min(g3DAlt, gc.maxT*0.85)
+	gc.on3D = gc.hc-gc.hg < min(g3DAlt, gc.maxT*0.85)
 	if gc.on3D {
 		gc.buildCache()
 	}
@@ -339,7 +339,7 @@ func (gc *groundCtx) urban(lat, lon, X, Y, texDens float64) float64 {
 		dx := angWrap(lon-c.lon) * 111.195 * cl
 		d2 := (dx*dx + dy*dy) / (c.r * c.r)
 		if d2 < 14 {
-			u = math.Max(u, 1.18*math.Exp(-math.Pow(d2, 0.7)))
+			u = max(u, 1.18*math.Exp(-math.Pow(d2, 0.7)))
 		}
 	}
 	n := FBM(V(X/3200, Y/3200, 7.7), 3, 2, 0.5)
@@ -419,11 +419,11 @@ func makeBlock(i, j int, u, X, Y float64, river bool) gBlk {
 	}
 	b.maxH = b.h*1.3 + 6 // pitched roofs, plant rooms, tanks
 	if b.tower >= 0 {
-		b.maxH = float32(math.Max(float64(b.maxH), float64(b.th)+60))
+		b.maxH = float32(max(float64(b.maxH), float64(b.th)+60))
 	}
 	switch b.kind {
 	case luSuburb, luPark:
-		b.maxH = float32(math.Max(float64(b.maxH), 15))
+		b.maxH = float32(max(float64(b.maxH), 15))
 	case luForest:
 		b.maxH = 19
 	}
@@ -480,7 +480,7 @@ func (gc *groundCtx) buildCache() {
 			}
 			if c := gc.osm; c != nil {
 				ex, ey := c.fwd(X, Y)
-				if m := math.Max(c.half, c.ringHalf) + gB*0.75; math.Abs(ex) < m && math.Abs(ey) < m {
+				if m := max(c.half, c.ringHalf) + gB*0.75; math.Abs(ex) < m && math.Abs(ey) < m {
 					b := &gc.blk[jj*size+ii]
 					b.osm, b.maxH, b.nx = true, 0, 0
 				}
@@ -523,11 +523,11 @@ func (gc *groundCtx) terrBounds(force bool) {
 					for b := 0; b <= 4; b++ {
 						for a := 0; a <= 4; a++ {
 							h := gc.terr((float64(i)+float64(a)/4)*gB, (float64(j)+float64(b)/4)*gB, 30)
-							lo, hi = math.Min(lo, h), math.Max(hi, h)
+							lo, hi = min(lo, h), max(hi, h)
 						}
 					}
 					bk.thi = float32(hi + 4 + 0.15*(hi-lo))
-					top = math.Max(top, float64(bk.thi))
+					top = max(top, float64(bk.thi))
 					if !bk.osm {
 						steepen(bk, (hi-lo)/gB, hi, tree)
 					}
@@ -539,7 +539,7 @@ func (gc *groundCtx) terrBounds(force bool) {
 	wg.Wait()
 	gc.tMax = 0
 	for _, t := range tops {
-		gc.tMax = math.Max(gc.tMax, t)
+		gc.tMax = max(gc.tMax, t)
 	}
 }
 
@@ -616,7 +616,7 @@ func (ry *gRay) hits2D(x0, y0, x1, y1, tmax float64) bool {
 	if ty0 > ty1 {
 		ty0, ty1 = ty1, ty0
 	}
-	return math.Max(tx0, ty0) <= math.Min(math.Min(tx1, ty1), tmax) && math.Min(tx1, ty1) >= 0
+	return max(tx0, ty0) <= min(min(tx1, ty1), tmax) && min(tx1, ty1) >= 0
 }
 
 func inv(v float64) float64 {
@@ -652,7 +652,7 @@ func (ry *gRay) box(oh, x0, y0, x1, y1, h float64) (float64, int8, bool) {
 	if th0 > tn {
 		tn, f = th0, 2
 	}
-	tf := math.Min(tx1, math.Min(ty1, th1))
+	tf := min(tx1, min(ty1, th1))
 	if tn > tf || tf < 0 {
 		return 0, 0, false
 	}
@@ -762,7 +762,7 @@ func (gc *groundCtx) hitBlock(i, j int, bk *gBlk, ry *gRay, oh, tmax float64, an
 				// the lot stands on its lowest corner (dug into the slope)
 				base := 0.0
 				if gc.tg != nil {
-					base = math.Min(math.Min(gc.terr(x0, y0, 2), gc.terr(x1, y0, 2)), math.Min(gc.terr(x0, y1, 2), gc.terr(x1, y1, 2)))
+					base = min(min(gc.terr(x0, y0, 2), gc.terr(x1, y0, 2)), min(gc.terr(x0, y1, 2), gc.terr(x1, y1, 2)))
 				}
 				ohl := oh - base
 				var ps gParts
@@ -855,7 +855,7 @@ func (gc *groundCtx) hitBlock(i, j int, bk *gBlk, ry *gRay, oh, tmax float64, an
 				continue
 			}
 			if any {
-				h.occl = math.Max(h.occl, 0.8)
+				h.occl = max(h.occl, 0.8)
 				if h.occl >= 0.8 {
 					return true
 				}
@@ -909,13 +909,13 @@ func (gc *groundCtx) march(ry *gRay, t0, t1 float64, any bool, h *gHit) bool {
 	dty := gB * math.Abs(ry.ivy)
 	t := t0
 	for steps := 0; steps < 400 && t < t1; steps++ {
-		tn := math.Min(math.Min(tmx, tmy), t1)
+		tn := min(min(tmx, tmy), t1)
 		if bk := gc.block(i, j); bk != nil && bk.maxH > 0 {
 			tm := (t + tn) / 2
 			oh := ry.oh + ry.kap*tm*tm
 			hin := oh + ry.vh*t
 			hout := oh + ry.vh*tn
-			if math.Min(hin, hout) < float64(bk.maxH+bk.thi) {
+			if min(hin, hout) < float64(bk.maxH+bk.thi) {
 				if gc.hitBlock(i, j, bk, ry, oh, t1, any, h) && (!any || h.occl >= 0.8) {
 					return true
 				}
@@ -952,9 +952,9 @@ func (gc *groundCtx) trace(d Vec3, tg float64, h *gHit) bool {
 		}
 		t0 = (gc.hc - top) / -du
 	}
-	t1 := math.Min(tg, gc.maxT)
+	t1 := min(tg, gc.maxT)
 	if du > 0 {
-		t1 = math.Min(t1, (top-gc.hc)/du)
+		t1 = min(t1, (top-gc.hc)/du)
 	}
 	hitP := t0 < t1 && gc.march(&ry, t0, t1, false, h)
 	if c := gc.osm; c != nil && t0 < t1 {
@@ -1002,7 +1002,7 @@ func (gc *groundCtx) sunOcclusion(X, Y, H float64) float64 {
 	var ry gRay
 	ry.ox, ry.oy, ry.oh = X, Y, H+0.05
 	ry.set(gc.lX, gc.lY, gc.lH)
-	tmax := math.Min(900, (gc.topH+gc.tMax-H)/gc.lH)
+	tmax := min(900, (gc.topH+gc.tMax-H)/gc.lH)
 	var h gHit
 	if gc.march(&ry, 0.06, tmax, true, &h) {
 		return h.occl
@@ -1087,11 +1087,11 @@ func (gc *groundCtx) surf(X, Y, fpm, night float64, bk *gBlk, i, j int, base Col
 func (gc *groundCtx) surfLOD(X, Y, fpm, night float64, bk *gBlk, i, j int, base Col, avgLook bool) (s gSurf) {
 	if c := gc.osm; c != nil {
 		if x, y := c.fwd(X, Y); c.coversAny(x, y) {
-			if gc.pixAng > 0 && gc.hc > 1 {
-				fpm *= clamp(fpm/(gc.pixAng*gc.hc), 1, 12)
+			if agl := gc.hc - gc.osmB; gc.pixAng > 0 && agl > 1 {
+				fpm *= clamp(fpm/(gc.pixAng*agl), 1, 12)
 			}
 			if avgLook {
-				fpm = math.Max(fpm, 8)
+				fpm = max(fpm, 8)
 			}
 			so := c.surfAny(x, y, fpm, night, gc.t)
 			if f := c.edgeFade(x, y); f < 1 {
@@ -1101,11 +1101,21 @@ func (gc *groundCtx) surfLOD(X, Y, fpm, night float64, bk *gBlk, i, j int, base 
 			}
 		}
 	}
+	// woods and fields: wavy borders instead of the block grid's squares
+	if (bk.kind == luRural || bk.kind == luForest) && gc.blk != nil {
+		wx := X + 38*Noise3(X*0.012, Y*0.012, 1.7)
+		wy := Y + 38*Noise3(X*0.012+5.2, Y*0.012, 2.9)
+		if iw, jw := int(math.Floor(wx/gB)), int(math.Floor(wy/gB)); iw != i || jw != j {
+			if nb := gc.block(iw, jw); nb != nil && (nb.kind == luRural || nb.kind == luForest) {
+				bk = nb
+			}
+		}
+	}
 	lx, ly := X-float64(i)*gB, Y-float64(j)*gB
 	// at grazing angles a pixel covers a long strip of ground: filter by its
 	// long axis (flat ground: distance = fpm/pixAng, 1/cos = distance/hc)
-	if gc.pixAng > 0 && gc.hc > 1 {
-		fpm *= clamp(fpm/(gc.pixAng*gc.hc), 1, 12)
+	if agl := gc.hc - gc.hg; gc.pixAng > 0 && agl > 1 {
+		fpm *= clamp(fpm/(gc.pixAng*agl), 1, 12)
 	}
 	detail := smoothstep(60, 12, fpm)
 	if bk.kind >= luPark && (fpm > 14 || avgLook) {
@@ -1128,9 +1138,9 @@ func (gc *groundCtx) surfLOD(X, Y, fpm, night float64, bk *gBlk, i, j int, base 
 			// at grazing angles the footprint is stretched along the view
 			// direction (flat ground: distance = fpm/pixAng, cos = hc/distance)
 			fa := fpm
-			fw := math.Min(fa, gB*0.8)
+			fw := min(fa, gB*0.8)
 			lc := func(d, hw float64) float64 {
-				return clamp((math.Min(d+fw/2, hw)-math.Max(d-fw/2, -hw))/fw, 0, 1)
+				return clamp((min(d+fw/2, hw)-max(d-fw/2, -hw))/fw, 0, 1)
 			}
 			li, lj := i, j
 			if gB-lx < lx {
@@ -1140,8 +1150,8 @@ func (gc *groundCtx) surfLOD(X, Y, fpm, night float64, bk *gBlk, i, j int, base 
 				lj = j + 1
 			}
 			cx, cy := lc(dx, hx), lc(dy, hy)
-			cov = math.Max(cx, cy)
-			lum = math.Max(cx*streetLum(li), cy*streetLum(lj))
+			cov = max(cx, cy)
+			lum = max(cx*streetLum(li), cy*streetLum(lj))
 			// once a pixel spans whole blocks, use the mean street coverage
 			if k := smoothstep(gB*0.25, gB*1.2, fa); k > 0 {
 				mx, my := (streetW(i)+streetW(i+1))/(2*gB), (streetW(j)+streetW(j+1))/(2*gB)
@@ -1192,9 +1202,9 @@ func (gc *groundCtx) surfLOD(X, Y, fpm, night float64, bk *gBlk, i, j int, base 
 			s = gc.street(X, Y, lx, ly, fpm, night, i, j, inX, inY, bk)
 			break
 		}
-		ex := math.Min(lx-wl, gB-wr-lx)
-		ey := math.Min(ly-wb, gB-wt-ly)
-		edge := math.Min(ex, ey)
+		ex := min(lx-wl, gB-wr-lx)
+		ey := min(ly-wb, gB-wt-ly)
+		edge := min(ex, ey)
 		if edge < 3 && bk.kind != luPark {
 			// pavement, lit by the street lamps
 			s.alb = RGB(0.27, 0.26, 0.25)
@@ -1228,7 +1238,7 @@ func (gc *groundCtx) surfLOD(X, Y, fpm, night float64, bk *gBlk, i, j int, base 
 			n := Noise3(X*0.05, Y*0.05, 4)
 			s.alb = RGB(0.06, 0.12, 0.035).Mul(1 + 0.35*n)
 			// paths
-			p := math.Min(math.Abs(lx-ly), math.Abs(lx+ly-gB))
+			p := min(math.Abs(lx-ly), math.Abs(lx+ly-gB))
 			if p < 1.5 {
 				s.alb = RGB(0.3, 0.27, 0.22)
 			}
@@ -1268,11 +1278,11 @@ func (gc *groundCtx) lampPool(X, Y, lx, ly, fpm float64, i, j int) float64 {
 		if a < 0 {
 			a += sp
 		}
-		d := math.Min(a, sp-a)
+		d := min(a, sp-a)
 		g := math.Exp(-across * across / 70)
 		// pools under a few pixels: their mean along the street
 		v := g * mix(math.Exp(-d*d/70), math.Sqrt(70*math.Pi)/sp, mk)
-		p = math.Max(p, v*streetLum(line))
+		p = max(p, v*streetLum(line))
 	}
 	try(lx-streetW(i)/2, Y, i)
 	try(gB-streetW(i+1)/2-lx, Y+11, i+1)
@@ -1290,7 +1300,7 @@ func (gc *groundCtx) street(X, Y, lx, ly, fpm, night float64, i, j int, inX, inY
 	var a, hw, along float64
 	var line int
 	dir := 1.0
-	if !inX && inY || (!inX && !inY && math.Min(lx, gB-lx) < math.Min(ly, gB-ly)) {
+	if !inX && inY || (!inX && !inY && min(lx, gB-lx) < min(ly, gB-ly)) {
 		if lx < gB/2 {
 			a, line = lx, i
 		} else {
@@ -1324,7 +1334,7 @@ func (gc *groundCtx) street(X, Y, lx, ly, fpm, night float64, i, j int, inX, inY
 		if m < 0 {
 			m += sp
 		}
-		d := math.Min(m, sp-m)
+		d := min(m, sp-m)
 		da := math.Abs(a) - hw + 0.5
 		pool := math.Exp(-(da*da + d*d) / 80)
 		// once pools are under a few pixels, use their mean along the street
@@ -1333,7 +1343,7 @@ func (gc *groundCtx) street(X, Y, lx, ly, fpm, night float64, i, j int, inX, inY
 		s.pool = mix(pool, mean, smoothstep(3, 10, fpm)) * sl
 		// the lamp heads: small bright dots, area filtered by the footprint
 		if night > 0 {
-			w := math.Max(0.7, fpm)
+			w := max(0.7, fpm)
 			k := (0.7 * 0.7) / (w * w) * math.Exp(-(da*da+d*d)/(w*w))
 			s.emit = s.emit.Add(gc.lampCol.Mul(k * 5 * night * sl))
 		}
@@ -1422,9 +1432,9 @@ func (gc *groundCtx) fields(X, Y, fpm float64, base Col) gSurf {
 		c = c.Mul(1 + 0.12*math.Sin(dir*2.2)*smoothstep(6, 1, fpm))
 	}
 	// hedgerows and field tracks
-	ex := math.Min(fx-cx*fw, (cx+1)*fw-fx)
-	ey := math.Min(fy-cy*fh, (cy+1)*fh-fy)
-	hedge := smoothstep(4, 1.5, math.Min(ex, ey)) * smoothstep(80, 15, fpm)
+	ex := min(fx-cx*fw, (cx+1)*fw-fx)
+	ey := min(fy-cy*fh, (cy+1)*fh-fy)
+	hedge := smoothstep(4, 1.5, min(ex, ey)) * smoothstep(80, 15, fpm)
 	if hashf(h>>13) < 0.75 {
 		c = c.Lerp(RGB(0.03, 0.07, 0.025), hedge)
 	}
@@ -1467,7 +1477,7 @@ func (r *Renderer) shadeNear(gc *groundCtx, d Vec3, h *gHit) Col {
 		n = gc.U
 		slope, mot := 0.0, 0.0
 		if gc.tg != nil {
-			n, _, slope, mot = gc.terrNormal(pW, math.Max(fpm, 0.5))
+			n, _, slope, mot = gc.terrNormal(pW, max(fpm, 0.5))
 		}
 		bk := h.blk
 		if bk == nil {
@@ -1490,7 +1500,7 @@ func (r *Renderer) shadeNear(gc *groundCtx, d Vec3, h *gHit) Col {
 	if ndl > 0 && gc.sunC.Lum() > 0 {
 		vis := 1.0
 		if h.kind != 2 || true {
-			vis = 1 - gc.sunOcclusion(h.X, h.Y, math.Max(h.H, 0)+h.base+0.3*n.Dot(gc.U))
+			vis = 1 - gc.sunOcclusion(h.X, h.Y, max(h.H, 0)+h.base+0.3*n.Dot(gc.U))
 		}
 		if vis > 0 {
 			vis *= gc.terrShadow(pW.Add(n.Mul(0.0005)), fpm)
@@ -1506,12 +1516,12 @@ func (r *Renderer) shadeNear(gc *groundCtx, d Vec3, h *gHit) Col {
 	sky = sky.Add(gc.sunC.Mul(0.07 * (1 - up) * gc.cloudSh * ao))
 	col := alb.MulC(sun.Add(sky))
 	// faint moonlight / airglow so the night is not pitch black
-	col = col.Add(alb.Mul(0.006 * night * math.Min(gc.exposure, 4)))
+	col = col.Add(alb.Mul(0.006 * night * min(gc.exposure, 4)))
 	// specular: windows and water reflect the sky and the sun
 	if spec > 0 {
 		v := d.Neg()
 		refl := n.Mul(2 * n.Dot(v)).Sub(v)
-		fres := 0.04 + 0.96*math.Pow(1-math.Max(0, n.Dot(v)), 5)
+		fres := 0.04 + 0.96*math.Pow(1-max(0, n.Dot(v)), 5)
 		ru := refl.Dot(gc.U)
 		skyRef := gc.skyC.Mul(2.2 * smoothstep(-0.1, 0.4, ru))
 		if glass {
@@ -1524,7 +1534,7 @@ func (r *Renderer) shadeNear(gc *groundCtx, d Vec3, h *gHit) Col {
 		} else {
 			col = col.Add(skyRef.Mul(spec * (0.25 + fres)))
 		}
-		hs := math.Pow(math.Max(0, refl.Dot(L)), 300)
+		hs := math.Pow(max(0, refl.Dot(L)), 300)
 		col = col.Add(gc.sunC.Mul(spec * hs * 3 * gc.cloudSh))
 	}
 	// landing lamp
@@ -1534,8 +1544,8 @@ func (r *Renderer) shadeNear(gc *groundCtx, d Vec3, h *gHit) Col {
 		if dist > 0.5 {
 			ld := lv.Mul(1 / dist)
 			cone := smoothstep(0.8, 0.93, ld.Dot(gc.lampDir))
-			k := cone * math.Max(0, -n.Dot(ld)) * gc.lampK * 3500 / (dist*dist + 400)
-			col = col.Add(alb.MulC(RGB(1, 0.96, 0.88)).Mul(k * math.Min(gc.exposure, 6) * 0.25))
+			k := cone * max(0, -n.Dot(ld)) * gc.lampK * 3500 / (dist*dist + 400)
+			col = col.Add(alb.MulC(RGB(1, 0.96, 0.88)).Mul(k * min(gc.exposure, 6) * 0.25))
 		}
 	}
 	col = col.Add(emit.Mul(math.Sqrt(clamp(gc.exposure, 0.5, 4))))
@@ -1546,9 +1556,9 @@ func (r *Renderer) shadeNear(gc *groundCtx, d Vec3, h *gHit) Col {
 		if h.blk.kind >= luSuburb && h.blk.kind <= luDense {
 			k = 0.8 // walls and shadows between the roofs
 		}
-		lu := math.Max(0, gc.lH)
+		lu := max(0, gc.lH)
 		c2 := s.alb.MulC(gc.sunC.Mul(lu * gc.cloudSh * k).Add(gc.skyC)).Add(s.emit.Mul(math.Sqrt(clamp(gc.exposure, 0.5, 4))))
-		c2 = c2.Add(s.alb.Mul(0.006 * night * math.Min(gc.exposure, 4)))
+		c2 = c2.Add(s.alb.Mul(0.006 * night * min(gc.exposure, 4)))
 		col = col.Lerp(c2, fb)
 	}
 	return col
@@ -1606,7 +1616,7 @@ func (gc *groundCtx) water(X, Y float64, bk *gBlk, s *gSurf, street bool) {
 	if rv := riverVal(X, Y); rv < 0.002 {
 		w := smoothstep(0.002, -0.001, rv)
 		s.alb = s.alb.Lerp(RGB(0.02, 0.035, 0.04), w)
-		s.spec = math.Max(s.spec, w)
+		s.spec = max(s.spec, w)
 		s.water = w > 0.5
 		s.pool *= 1 - w
 		s.emit = s.emit.Mul(1 - w)

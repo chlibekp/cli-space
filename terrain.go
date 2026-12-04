@@ -105,7 +105,7 @@ func loadElevation() {
 							}
 						}
 						d := float64(elevLUT[hi]-elevLUT[lo]) / 16
-						relief[y*reliefW+x] = uint8(math.Min(d, 255))
+						relief[y*reliefW+x] = uint8(min(d, 255))
 					}
 				}
 			}(k)
@@ -211,7 +211,7 @@ func terrainFlats() {
 			tFlats = append(tFlats, tFlat{n: key(c.Lat, c.Lon), r: r, base: -1})
 		}
 		for _, e := range osmCities() {
-			h := math.Max(e.half, 10000)
+			h := max(e.half, 10000)
 			n := key(e.lat, e.lon)
 			la, lo := latLonOf(n)
 			base := demAt(la, lo)
@@ -219,9 +219,9 @@ func terrainFlats() {
 		}
 		for i, f := range tFlats {
 			lat, lon := latLonOf(f.n)
-			reach := math.Max(f.r*4, f.r1) / deg
+			reach := max(f.r*4, f.r1) / deg
 			for la := lat - reach; la <= lat+reach+5; la += 5 {
-				for lo := lon - reach/math.Max(math.Cos(lat*deg), 0.1); lo <= lon+reach/math.Max(math.Cos(lat*deg), 0.1)+5; lo += 5 {
+				for lo := lon - reach/max(math.Cos(lat*deg), 0.1); lo <= lon+reach/max(math.Cos(lat*deg), 0.1)+5; lo += 5 {
 					by := clampI(int((90-la)/5), 0, 35)
 					bx := ((int(math.Floor((lo+180)/5)) % 72) + 72) % 72
 					cell := &tFlatGrid[by][bx]
@@ -251,14 +251,14 @@ func flatAt(n Vec3, lat, lon float64) (flat, urb, base, bw float64) {
 		if c < 0.99 {
 			continue
 		}
-		d := math.Sqrt(math.Max(0, 2*(1-c))) // chord ≈ angle
+		d := math.Sqrt(max(0, 2*(1-c))) // chord ≈ angle
 		if f.base >= 0 {
 			if d < f.r1 {
 				w := smoothstep(f.r1, f.r0, d)
 				if w > bw {
 					base, bw = f.base, w
 				}
-				flat = math.Max(flat, w)
+				flat = max(flat, w)
 			}
 			continue
 		}
@@ -267,9 +267,9 @@ func flatAt(n Vec3, lat, lon float64) (flat, urb, base, bw float64) {
 			continue
 		}
 		u := 1.18 * math.Exp(-math.Pow(q*q, 0.7))
-		urb = math.Max(urb, u)
+		urb = max(urb, u)
 	}
-	flat = math.Max(flat, smoothstep(0.32, 0.8, urb))
+	flat = max(flat, smoothstep(0.32, 0.8, urb))
 	return
 }
 
@@ -294,10 +294,10 @@ func terrainHeight(key Vec3, s float64) float64 {
 	rug := smoothstep(60, 1800, rel)
 	keep := (1 - flat) * (1 - 0.6*smoothstep(0.1, 0.35, urb)) * lf
 	if keep <= 0.001 {
-		return math.Max(h0, 0)
+		return max(h0, 0)
 	}
 	p := n.Mul(gEarthR / 7000) // base wavelength ~7 km
-	oct := clamp(math.Log2(7000/(2.2*math.Max(s, 0.5)))+1, 1, 13)
+	oct := clamp(math.Log2(7000/(2.2*max(s, 0.5)))+1, 1, 13)
 	// domain warp bends ridges and valleys into natural shapes
 	w := Vec3{Noise3(p.X*0.35+3.1, p.Y*0.35, p.Z*0.35), Noise3(p.X*0.35, p.Y*0.35+7.7, p.Z*0.35), Noise3(p.X*0.35, p.Y*0.35, p.Z*0.35+1.3)}
 	q := p.Add(w.Mul(0.9))
@@ -309,7 +309,7 @@ func terrainHeight(key Vec3, s float64) float64 {
 		d += amp * (rm*rm*0.8 - 0.3) * rug
 	}
 	// hills everywhere on land, stronger where the land is higher
-	hills := FBM(q.Mul(1.7).Add(V(9.1, 4.2, 1.7)), math.Max(oct-1, 1), 2.05, 0.42)
+	hills := FBM(q.Mul(1.7).Add(V(9.1, 4.2, 1.7)), max(oct-1, 1), 2.05, 0.42)
 	d += hills * mix(9, 160, smoothstep(0, 1, rug*0.7+smoothstep(200, 1500, h0)*0.3)) * (1 - 0.7*rug)
 	h := h0 + d*keep
 	if h < 0 {
@@ -340,7 +340,7 @@ func ridgedMF(p Vec3, octaves float64) float64 {
 		amp *= 0.4
 		p = Vec3{p.X*2.03 + 5.1, p.Y*2.03 - 1.3, p.Z*2.03 + 7.7}
 	}
-	return sum / math.Max(norm, 1e-9) * 1.6
+	return sum / max(norm, 1e-9) * 1.6
 }
 
 // ---------------------------------------------------------------------------
@@ -492,7 +492,7 @@ func (g *tGen) refreshMax() {
 	g.hmax = 0
 	for _, l := range g.lv {
 		if l != nil {
-			g.hmax = math.Max(g.hmax, float64(l.hmax))
+			g.hmax = max(g.hmax, float64(l.hmax))
 		}
 	}
 }
@@ -583,7 +583,7 @@ func (g *tGen) height(x, y, fp float64) float64 {
 func (g *tGen) grad(x, y, fp float64) (h, gx, gy float64) {
 	l := g.level(x, y, fp)
 	if l == nil {
-		e := math.Max(fp, 500)
+		e := max(fp, 500)
 		h = g.height(x, y, fp)
 		gx = (g.height(x+e, y, fp) - g.height(x-e, y, fp)) / (2 * e)
 		gy = (g.height(x, y+e, fp) - g.height(x, y-e, fp)) / (2 * e)
@@ -662,6 +662,44 @@ func (r *tRay) sample(t, fp float64) (alt, h float64, ok bool) {
 	return alt, r.g.height(x, y, fp), true
 }
 
+// pos returns the ray's altitude (m) and gnomonic position at t (km).
+func (r *tRay) pos(t float64) (alt, x, y float64, ok bool) {
+	pl := math.Sqrt(r.oo + 2*r.od*t + r.dd*t*t)
+	alt = (pl - r.R) * 1000
+	u := r.aU + r.bU*t
+	if u <= 0 {
+		return alt, 0, 0, false
+	}
+	iu := r.g.R0 / u
+	return alt, (r.aE + r.bE*t) * iu, (r.aN + r.bN*t) * iu, true
+}
+
+// radial is the ray's climb rate (km of height per km) at t.
+func (r *tRay) radial(t, alt float64) float64 {
+	return (r.od + r.dd*t) / (alt/1000 + r.R)
+}
+
+// exit is how far (km) the ray goes from t before leaving level l's square.
+func (r *tRay) exit(l *tLevel, t, x, y float64) float64 {
+	u := r.aU + r.bU*t
+	k := r.g.R0 / (u * u)
+	dx := k * (r.bE*u - (r.aE+r.bE*t)*r.bU) // metres per km
+	dy := k * (r.bN*u - (r.aN+r.bN*t)*r.bU)
+	lo, hi := l.s, float64(tN-2)*l.s
+	te := math.Inf(1)
+	if dx > 1e-9 {
+		te = (l.x0 + hi - x) / dx
+	} else if dx < -1e-9 {
+		te = (l.x0 + lo - x) / dx
+	}
+	if dy > 1e-9 {
+		te = min(te, (l.y0+hi-y)/dy)
+	} else if dy < -1e-9 {
+		te = min(te, (l.y0+lo-y)/dy)
+	}
+	return max(te*0.98, 0)
+}
+
 // march finds where the ray first meets the ground between t0 and t1 (km).
 func (r *tRay) march(t0, t1 float64) (float64, bool) {
 	hmax := r.g.hmax + 30
@@ -675,18 +713,38 @@ func (r *tRay) march(t0, t1 float64) (float64, bool) {
 	}
 	sq := math.Sqrt(disc)
 	te0, te1 := (-b-sq)/r.dd, (-b+sq)/r.dd
-	t0 = math.Max(t0, te0)
-	t1 = math.Min(t1, te1)
+	t0 = max(t0, te0)
+	t1 = min(t1, te1)
 	if t1 <= t0 {
 		return 0, false
 	}
-	t := math.Max(t0, 1e-6)
+	t := max(t0, 1e-6)
 	prev := t
 	for i := 0; i < 220; i++ {
 		fp := t * 1000 * r.pix
-		alt, h, ok := r.sample(t, fp)
+		alt, x, y, ok := r.pos(t)
 		if !ok {
 			return 0, false
+		}
+		var h float64
+		if l := r.g.level(x, y, fp); l != nil {
+			if lm := float64(l.hmax) + 10; alt > lm {
+				// above everything in this level: skip to where the ray
+				// leaves it (or comes down to its highest point)
+				step := r.exit(l, t, x, y)
+				if rad := r.radial(t, alt); rad < 0 {
+					step = min(step, (alt-lm)/1000/-rad)
+				}
+				prev = t
+				t += max(step, max(fp*0.6, 0.4)/1000)
+				if t >= t1 {
+					return 0, false
+				}
+				continue
+			}
+			h, _ = l.at(x, y)
+		} else {
+			h = r.g.height(x, y, fp)
 		}
 		gap := alt - h
 		if gap <= 0 {
@@ -736,24 +794,36 @@ func (g *tGen) shadow(p, l Vec3, R, k, fp float64) float64 {
 	r := g.ray(p, l, R, k, 0)
 	hmax := g.hmax + 30
 	res := 1.0
-	t := math.Max(fp*1.5, 1.5) / 1000
+	t := max(fp*1.5, 1.5) / 1000
 	for i := 0; i < 36; i++ {
-		alt, h, ok := r.sample(t, math.Max(fp, t*1000*0.02))
+		alt, x, y, ok := r.pos(t)
 		if !ok {
 			return res
 		}
+		if alt > hmax {
+			return res
+		}
+		l := g.level(x, y, max(fp, t*1000*0.02))
+		if l == nil {
+			return res
+		}
+		if lm := float64(l.hmax) + 10; alt > lm && r.radial(t, alt) >= 0 {
+			t += r.exit(l, t, x, y) + 0.001
+			continue
+		}
+		h, _ := l.at(x, y)
 		gap := alt - h
 		if gap < 0 {
 			return 0
 		}
-		res = math.Min(res, 9*gap/(t*1000))
+		res = min(res, 9*gap/(t*1000))
 		if res < 0.02 {
 			return 0
 		}
 		if alt > hmax {
 			return res
 		}
-		t += math.Max(gap*0.6, t*1000*0.05+1) / 1000
+		t += max(gap*0.6, t*1000*0.05+1) / 1000
 		if t > 120 {
 			return res
 		}
@@ -800,9 +870,9 @@ func snowLine(lat float64) float64 {
 	if a < 22 {
 		return 5800 - (22-a)*40
 	}
-	x := math.Min((a-22)*2.2, 89)
+	x := min((a-22)*2.2, 89)
 	c := math.Cos(lat * deg)
-	return math.Max(5800*math.Pow(math.Cos(x*deg), 1.2), 4200*c*c)
+	return max(5800*math.Pow(math.Cos(x*deg), 1.2), 4200*c*c)
 }
 
 // terrainMaterial adjusts a ground colour for altitude and slope: forest and
@@ -844,9 +914,9 @@ func demNormal(n Vec3, fpm, ex float64) (Vec3, float64, float64) {
 	if h <= 0.5 {
 		return n, h, 0
 	}
-	e := math.Max(fpm, 3000)
+	e := max(fpm, 3000)
 	da := e / gEarthR / deg
-	cl := math.Max(math.Cos(lat*deg), 0.05)
+	cl := max(math.Cos(lat*deg), 0.05)
 	ge := (demAt(lat, lon+da/cl) - demAt(lat, lon-da/cl)) / (2 * e) * ex
 	gn := (demAt(lat+da, lon) - demAt(lat-da, lon)) / (2 * e) * ex
 	lo := lon * deg

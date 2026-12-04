@@ -96,11 +96,24 @@ func (p *PostFX) postRGBA(fb []Col, w, h int, dst []byte) {
 	cx, cy := float32(w)/2, float32(h)/2
 	inv := 1 / float32(math.Hypot(float64(cx), float64(cy)))
 	ca := float32(w) * 0.0011 // aberration at the corners, pixels
+	// bilinear, so the sub-pixel colour shift stays smooth at low resolution
 	sample := func(x, y float32) Col {
-		ix := int(clamp(float64(x), 0, float64(w-1)))
-		iy := int(clamp(float64(y), 0, float64(h-1)))
-		return fb[iy*w+ix]
+		x = min(max(x, 0), float32(w-1))
+		y = min(max(y, 0), float32(h-1))
+		ix, iy := int(x), int(y)
+		fx, fy := x-float32(ix), y-float32(iy)
+		ix1, iy1 := min(ix+1, w-1), min(iy+1, h-1)
+		a, b := fb[iy*w+ix], fb[iy*w+ix1]
+		c, d := fb[iy1*w+ix], fb[iy1*w+ix1]
+		return Col{
+			(a.R+(b.R-a.R)*fx)*(1-fy) + (c.R+(d.R-c.R)*fx)*fy,
+			(a.G+(b.G-a.G)*fx)*(1-fy) + (c.G+(d.G-c.G)*fx)*fy,
+			(a.B+(b.B-a.B)*fx)*(1-fy) + (c.B+(d.B-c.B)*fx)*fy,
+		}
 	}
+	// grain belongs to screen pixels: on a picture that will be scaled up
+	// it would turn into blotches, so the window's upscaler adds it instead
+	gk := float32(0.05) * min(1, float32(w*w)/(1400*1400))
 	parRows(h, func(y0, y1 int) {
 		for y := y0; y < y1; y++ {
 			for x := 0; x < w; x++ {
@@ -138,7 +151,7 @@ func (p *PostFX) postRGBA(fb []Col, w, h int, dst []byte) {
 				c.B = l + (c.B-l)*1.12
 				c.R, c.G, c.B = scurve(c.R), scurve(c.G), scurve(c.B)
 				// film grain, stronger in the mid-tones
-				g := (float32(grainHash(uint32(x), uint32(y), fr)&1023)/1023 - 0.5) * 0.05 * float32(math.Sqrt(float64(clamp01f(l)))) * (1 - l*0.7)
+				g := (float32(grainHash(uint32(x), uint32(y), fr)&1023)/1023 - 0.5) * gk * float32(math.Sqrt(float64(clamp01f(l)))) * (1 - l*0.7)
 				c.R += g
 				c.G += g
 				c.B += g

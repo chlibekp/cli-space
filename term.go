@@ -601,10 +601,10 @@ func (t *Term) Cells(fb []Col, w, h int, ov *Overlay) []OutCell {
 				ch := rune(asciiRamp[clampI(idx, 0, len(asciiRamp)-1)])
 				*oc = OutCell{Ch: ch}
 				if ch != ' ' {
-					m := math.Max(float64(c[0]), math.Max(float64(c[1]), float64(c[2])))
-					k := 255 / math.Max(m, 1)
-					k = math.Min(k, 2.5)
-					oc.FG = [3]uint8{uint8(math.Min(255, float64(c[0])*k)), uint8(math.Min(255, float64(c[1])*k)), uint8(math.Min(255, float64(c[2])*k))}
+					m := max(float64(c[0]), max(float64(c[1]), float64(c[2])))
+					k := 255 / max(m, 1)
+					k = min(k, 2.5)
+					oc.FG = [3]uint8{uint8(min(255, float64(c[0])*k)), uint8(min(255, float64(c[1])*k)), uint8(min(255, float64(c[2])*k))}
 				}
 			}
 			switch t.Mode {

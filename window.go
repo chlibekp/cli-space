@@ -90,6 +90,7 @@ type winApp struct {
 	sw, sh  int
 	layer   *ebiten.Image
 	sceneI  *ebiten.Image
+	up      upscaler
 	atlasI  *ebiten.Image
 	cur     *winFrame
 	idx     []uint16
@@ -216,9 +217,16 @@ func (a *winApp) Draw(screen *ebiten.Image) {
 		return
 	}
 	if f.native && a.sceneI != nil {
-		op := &ebiten.DrawImageOptions{Filter: ebiten.FilterLinear}
-		op.GeoM.Scale(float64(a.sw)/float64(f.scW), float64(a.sh)/float64(f.scH))
-		screen.DrawImage(a.sceneI, op)
+		k := float64(a.sw) / float64(f.scW)
+		grain := 0.0
+		if Post.On {
+			grain = 0.05 * (1 - min(1, float64(f.scW*f.scW)/(1400*1400)))
+		}
+		if k < 1.05 || !a.up.draw(screen, a.sceneI, clamp((k-1)*0.25, 0, 0.35), smoothstep(1.2, 2.2, k), grain) {
+			op := &ebiten.DrawImageOptions{Filter: ebiten.FilterLinear}
+			op.GeoM.Scale(float64(a.sw)/float64(f.scW), float64(a.sh)/float64(f.scH))
+			screen.DrawImage(a.sceneI, op)
+		}
 	}
 	op := &ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
 	op.GeoM.Scale(float64(f.cw)/2, float64(f.ch)/12)

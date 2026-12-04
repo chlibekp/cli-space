@@ -221,9 +221,9 @@ func (c *Canvas) Blend(x, y int, col [3]uint8, a float64) {
 func (c *Canvas) Add(x, y int, col [3]uint8, a float64) {
 	o := c.Get(x, y)
 	c.Set(x, y, [3]uint8{
-		uint8(math.Min(255, float64(o[0])+float64(col[0])*a)),
-		uint8(math.Min(255, float64(o[1])+float64(col[1])*a)),
-		uint8(math.Min(255, float64(o[2])+float64(col[2])*a)),
+		uint8(min(255, float64(o[0])+float64(col[0])*a)),
+		uint8(min(255, float64(o[1])+float64(col[1])*a)),
+		uint8(min(255, float64(o[2])+float64(col[2])*a)),
 	})
 }
 
@@ -237,7 +237,7 @@ func (c *Canvas) Rect(x0, y0, x1, y1 int, col [3]uint8) {
 
 func (c *Canvas) Line(x0, y0, x1, y1 float64, col [3]uint8) {
 	dx, dy := x1-x0, y1-y0
-	n := int(math.Max(math.Abs(dx), math.Abs(dy))) + 1
+	n := int(max(math.Abs(dx), math.Abs(dy))) + 1
 	if n > 2000 {
 		n = 2000
 	}
@@ -268,10 +268,10 @@ func (c *Canvas) Ring(cx, cy, r float64, col [3]uint8) {
 
 // Tri fills a triangle (pixel coordinates).
 func (c *Canvas) Tri(ax, ay, bx, by, cx, cy float64, col [3]uint8) {
-	minx := int(math.Floor(math.Min(ax, math.Min(bx, cx))))
-	maxx := int(math.Ceil(math.Max(ax, math.Max(bx, cx))))
-	miny := int(math.Floor(math.Min(ay, math.Min(by, cy))))
-	maxy := int(math.Ceil(math.Max(ay, math.Max(by, cy))))
+	minx := int(math.Floor(min(ax, min(bx, cx))))
+	maxx := int(math.Ceil(max(ax, max(bx, cx))))
+	miny := int(math.Floor(min(ay, min(by, cy))))
+	maxy := int(math.Ceil(max(ay, max(by, cy))))
 	minx, miny = max(minx, 0), max(miny, 0)
 	maxx, maxy = min(maxx, c.W-1), min(maxy, c.H*2-1)
 	area := (bx-ax)*(cy-ay) - (by-ay)*(cx-ax)
@@ -358,7 +358,7 @@ func (b *Braille) Dot(x, y int, col [3]uint8) {
 
 func (b *Braille) Line(x0, y0, x1, y1 float64, col [3]uint8) {
 	dx, dy := x1-x0, y1-y0
-	n := int(math.Max(math.Abs(dx), math.Abs(dy))) + 1
+	n := int(max(math.Abs(dx), math.Abs(dy))) + 1
 	if n > 4000 {
 		n = 4000
 	}
@@ -369,7 +369,7 @@ func (b *Braille) Line(x0, y0, x1, y1 float64, col [3]uint8) {
 }
 
 func (b *Braille) Circle(cx, cy, rx, ry float64, col [3]uint8, dash int) {
-	n := int(math.Max(rx, ry)*6) + 24
+	n := int(max(rx, ry)*6) + 24
 	for i := 0; i < n; i++ {
 		if dash > 0 && (i/dash)%2 == 1 {
 			continue
@@ -410,14 +410,14 @@ func graph(ov *Overlay, x, y, w, h int, unit string, series []plotSeries, fixMin
 	for _, s := range series {
 		for i := 0; i < s.S.Len(); i++ {
 			v := s.S.At(i) * sc1(s.Scale)
-			lo, hi = math.Min(lo, v), math.Max(hi, v)
+			lo, hi = min(lo, v), max(hi, v)
 		}
 	}
 	if !math.IsNaN(fixMin) {
-		lo = math.Min(lo, fixMin)
+		lo = min(lo, fixMin)
 	}
 	if !math.IsNaN(fixMax) {
-		hi = math.Max(hi, fixMax)
+		hi = max(hi, fixMax)
 	}
 	if math.IsInf(lo, 0) {
 		lo, hi = 0, 1
@@ -427,7 +427,7 @@ func graph(ov *Overlay, x, y, w, h int, unit string, series []plotSeries, fixMin
 	}
 	pad := (hi - lo) * 0.08
 	if !math.IsNaN(fixMin) && lo >= fixMin {
-		lo = math.Max(fixMin, lo-pad)
+		lo = max(fixMin, lo-pad)
 	} else {
 		lo -= pad
 	}

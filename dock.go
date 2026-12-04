@@ -356,7 +356,7 @@ func (g *Game) updateDocking(s *Ship, in Input, dt float64) {
 			return
 		}
 		lo, hi := shipBox(s)
-		clear := math.Max(hi.X-lo.X, 20)*0.6 + 40
+		clear := max(hi.X-lo.X, 20)*0.6 + 40
 		appr := x.T.Add(s.DockReq.Out.Mul(clear))
 		var tgt Vec3
 		if s.dockPhase == 0 {
@@ -366,25 +366,25 @@ func (g *Game) updateDocking(s *Ship, in Input, dt float64) {
 		}
 		d := tgt.Sub(pl)
 		dl := d.Len()
-		vmax := math.Min(250, 2+dl*0.35)
+		vmax := min(250, 2+dl*0.35)
 		if s.dockPhase == 1 {
-			vmax = math.Min(6, 0.6+dl*0.25)
+			vmax = min(6, 0.6+dl*0.25)
 		}
-		step := math.Min(dl, vmax*dt)
+		step := min(dl, vmax*dt)
 		var np Vec3
 		if dl > 1e-6 {
 			np = pl.Add(d.Mul(step / dl))
 		} else {
 			np = pl
 		}
-		k := math.Min(1, dt*0.6)
+		k := min(1, dt*0.6)
 		if s.dockPhase == 1 {
-			k = math.Min(1, dt*2)
+			k = min(1, dt*2)
 		}
 		nq := QSlerp(ql, x.Q, k)
 		s.autoPL, s.autoQL, s.autoInit = np, nq, true
 		s.Rel = b.Pos.Add(b.Q.Rotate(np.Mul(0.001))).Sub(s.Ref.Pos)
-		s.RelVel = b.Vel.Sub(s.Ref.Vel).Add(b.Q.Rotate(d.Mul(vmax / math.Max(dl, 1) * 0.001)))
+		s.RelVel = b.Vel.Sub(s.Ref.Vel).Add(b.Q.Rotate(d.Mul(vmax / max(dl, 1) * 0.001)))
 		s.Frame = b.Vel.Sub(s.Ref.Vel)
 		s.Q = b.Q.Mul(nq)
 		s.AngVel = Vec3{}

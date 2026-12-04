@@ -123,7 +123,7 @@ func (v *IView) highlights(in *Interior, b *IBox, p, n, d Vec3, k, shin float64)
 		}
 		hv := L.Sub(d).Norm()
 		w := 1 - dist2/(l.Range*l.Range)
-		sp := math.Pow(math.Max(0, n.Dot(hv)), shin) * w * w / (dist2*0.15 + 0.5)
+		sp := math.Pow(max(0, n.Dot(hv)), shin) * w * w / (dist2*0.15 + 0.5)
 		s = s.Add(l.Col.Mul(sp * k))
 	}
 	return s
@@ -212,7 +212,7 @@ func fract(x float64) float64 { return x - math.Floor(x) }
 // seam returns 0 on a seam line of width w (metres) of a grid with period p, 1 elsewhere.
 func seam(x, p, w float64) float64 {
 	f := fract(x/p) * p
-	d := math.Min(f, p-f)
+	d := min(f, p-f)
 	return smoothstep(w*0.5, w, d)
 }
 
@@ -228,8 +228,8 @@ func material(b *IBox, f int8, p, lo, hi Vec3, t float64) (Col, Col, float64, fl
 		vary := 0.93 + 0.12*cellHash(iu, iv, 11)
 		// fasteners near the panel corners
 		fu, fv := fract(u/pu)*pu, fract((w-lo.Z)/pv)*pv
-		cx := math.Min(fu, pu-fu)
-		cy := math.Min(fv, pv-fv)
+		cx := min(fu, pu-fu)
+		cy := min(fv, pv-fv)
 		sc := 1.0
 		if math.Hypot(cx-0.07, cy-0.07) < 0.012 {
 			sc = 0.55
@@ -267,12 +267,12 @@ func material(b *IBox, f int8, p, lo, hi Vec3, t float64) (Col, Col, float64, fl
 		}
 		return c, Col{}, 0.05, 20
 	case MatLight:
-		fu := (axisOf(p, 0) - lo.X) / math.Max(hi.X-lo.X, 1e-6)
-		fv := (axisOf(p, 1) - lo.Y) / math.Max(hi.Y-lo.Y, 1e-6)
+		fu := (axisOf(p, 0) - lo.X) / max(hi.X-lo.X, 1e-6)
+		fv := (axisOf(p, 1) - lo.Y) / max(hi.Y-lo.Y, 1e-6)
 		if n.Z == 0 {
-			fv = (p.Z - lo.Z) / math.Max(hi.Z-lo.Z, 1e-6)
+			fv = (p.Z - lo.Z) / max(hi.Z-lo.Z, 1e-6)
 		}
-		edge := smoothstep(0, 0.12, math.Min(math.Min(fu, 1-fu), math.Min(fv, 1-fv)))
+		edge := smoothstep(0, 0.12, min(min(fu, 1-fu), min(fv, 1-fv)))
 		return RGB(0.8, 0.8, 0.8), b.Emit.Mul(0.55 + 0.45*edge), 0, 1
 	case MatScreen:
 		return RGB(0.02, 0.02, 0.025), screenPattern(b, f, p, lo, hi, t), 0.6, 200
@@ -308,15 +308,15 @@ func material(b *IBox, f int8, p, lo, hi Vec3, t float64) (Col, Col, float64, fl
 		br := 0.9 + 0.1*math.Sin(u*900+cellHash(int(w*200), 0, 1)*4)
 		return base.Mul(br), Col{}, 0.9, 90
 	case MatCrate:
-		fu := (axisOf(p, 0) - lo.X) / math.Max(hi.X-lo.X, 1e-6)
-		fv := (p.Z - lo.Z) / math.Max(hi.Z-lo.Z, 1e-6)
+		fu := (axisOf(p, 0) - lo.X) / max(hi.X-lo.X, 1e-6)
+		fv := (p.Z - lo.Z) / max(hi.Z-lo.Z, 1e-6)
 		if n.X != 0 {
-			fu = (p.Y - lo.Y) / math.Max(hi.Y-lo.Y, 1e-6)
+			fu = (p.Y - lo.Y) / max(hi.Y-lo.Y, 1e-6)
 		}
 		if n.Z != 0 {
-			fv = (p.Y - lo.Y) / math.Max(hi.Y-lo.Y, 1e-6)
+			fv = (p.Y - lo.Y) / max(hi.Y-lo.Y, 1e-6)
 		}
-		band := math.Min(math.Min(fu, 1-fu), math.Min(fv, 1-fv))
+		band := min(min(fu, 1-fu), min(fv, 1-fv))
 		c := base
 		if band < 0.06 {
 			c = c.Mul(0.55)
@@ -363,8 +363,8 @@ func screenPattern(b *IBox, f int8, p, lo, hi Vec3, t float64) Col {
 	ua, va := faceAxes(f)
 	su := axisOf(hi, ua) - axisOf(lo, ua)
 	sv := axisOf(hi, va) - axisOf(lo, va)
-	fu := (axisOf(p, ua) - axisOf(lo, ua)) / math.Max(su, 1e-6)
-	fv := 1 - (axisOf(p, va)-axisOf(lo, va))/math.Max(sv, 1e-6)
+	fu := (axisOf(p, ua) - axisOf(lo, ua)) / max(su, 1e-6)
+	fv := 1 - (axisOf(p, va)-axisOf(lo, va))/max(sv, 1e-6)
 	c := b.Emit
 	if c.Lum() == 0 {
 		c = RGB(0.3, 0.8, 1.0)

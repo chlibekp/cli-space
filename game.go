@@ -884,7 +884,7 @@ func (g *Game) RenderFrame(dt float64) {
 	lit := 1.0
 	if g.Cam != CamCockpit {
 		lit = r.sunVisibility(s.Pos())
-		glow := math.Max(0, s.Thrust.Y)*0.7 + math.Abs(s.Thrust.X)*0.1 + math.Abs(s.Thrust.Z)*0.1
+		glow := max(0, s.Thrust.Y)*0.7 + math.Abs(s.Thrust.X)*0.1 + math.Abs(s.Thrust.Z)*0.1
 		if s.Boosting {
 			glow += 0.4
 		}
@@ -1024,7 +1024,7 @@ func (g *Game) step(dt, frameDur float64) {
 	if g.fps == 0 {
 		g.fps = 1 / frameDur
 	}
-	g.fps = g.fps*0.9 + 0.1/math.Max(dt, frameDur*0.5)
+	g.fps = g.fps*0.9 + 0.1/max(dt, frameDur*0.5)
 	g.layout()
 	if g.Title {
 		g.U.Update(g.SimT)
@@ -1051,8 +1051,9 @@ func (g *Game) step(dt, frameDur float64) {
 // maxRScale is the coarsest native render scale (screen pixels per rendered
 // pixel) dynamic resolution may fall back to. On a Retina display the start
 // scale alone is above 3, so the limit must leave room to go lower still
-// (a fanless laptop that throttles needs it).
-const maxRScale = 6.0
+// (a fanless laptop that throttles needs it); beyond 4 the picture turns to
+// blocks however it is scaled up, so frame rate gives way instead.
+const maxRScale = 4.0
 
 func (g *Game) balanceQuality(work, budget, dt float64) {
 	if g.workEMA == 0 {
@@ -1067,9 +1068,9 @@ func (g *Game) balanceQuality(work, budget, dt float64) {
 		case !r.Adaptive && g.workEMA > budget*0.95:
 			r.Adaptive = true
 		case g.workEMA > budget*1.1 && g.RScale < maxRScale:
-			g.RScale = math.Min(g.RScale*1.03, maxRScale)
+			g.RScale = min(g.RScale*1.03, maxRScale)
 		case g.workEMA < budget*0.6 && g.RScale > 1:
-			g.RScale = math.Max(g.RScale/1.02, 1)
+			g.RScale = max(g.RScale/1.02, 1)
 		case r.Adaptive && g.RScale <= 1 && g.workEMA < budget*0.4:
 			r.Adaptive = false
 		}
@@ -1215,7 +1216,7 @@ func daylightStarDim(ref *Body, cam Vec3, star *Body) float64 {
 	if alt > a.H {
 		return 1
 	}
-	tau := (a.BetaR.Y*a.HR*math.Exp(-math.Max(alt, 0)/a.HR) + a.BetaM*a.HM*math.Exp(-math.Max(alt, 0)/a.HM))
+	tau := (a.BetaR.Y*a.HR*math.Exp(-max(alt, 0)/a.HR) + a.BetaM*a.HM*math.Exp(-max(alt, 0)/a.HM))
 	sunUp := star.Pos.Sub(cam).Norm().Dot(v.Norm())
 	day := smoothstep(-0.18, 0.05, sunUp)
 	return math.Exp(-day * tau * 300)

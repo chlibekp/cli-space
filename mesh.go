@@ -151,9 +151,9 @@ func (m *Mesh) greeble() {
 	}
 	r := 0.0
 	for _, t := range m.Tris {
-		r = math.Max(r, math.Max(t.A.Len(), math.Max(t.B.Len(), t.C.Len())))
+		r = max(r, max(t.A.Len(), max(t.B.Len(), t.C.Len())))
 	}
-	P := math.Max(0.5, r/45)
+	P := max(0.5, r/45)
 	m.Core = len(m.Tris)
 	base := append([]Tri(nil), m.Tris...)
 	total := 0.0
@@ -240,7 +240,7 @@ func (m *Mesh) finish() *Mesh {
 	m.greeble()
 	r := 0.0
 	for _, t := range m.Tris {
-		r = math.Max(r, math.Max(t.A.Len(), math.Max(t.B.Len(), t.C.Len())))
+		r = max(r, max(t.A.Len(), max(t.B.Len(), t.C.Len())))
 	}
 	m.Radius = r
 	return m
@@ -440,7 +440,7 @@ func (r *Renderer) drawMesh(mi MeshInst) {
 	wpos := r.CamPos.Add(mi.Pos)
 	irr, L := starIrradiance(star, wpos)
 	sun := Blackbody(star.Temp).Mul(irr * r.Exposure * mi.Lit)
-	amb := 0.02*math.Min(r.Exposure, 30) + 0.01
+	amb := 0.02*min(r.Exposure, 30) + 0.01
 	// planetshine from the nearest large lit body
 	var ps Col
 	var psDir Vec3
@@ -457,7 +457,7 @@ func (r *Renderer) drawMesh(mi MeshInst) {
 			psDir = v.Mul(1 / d)
 			bi, bl := starIrradiance(star, b.Pos)
 			phase := 0.5 + 0.5*bl.Dot(psDir.Neg())
-			ps = RGB(0.5, 0.6, 0.8).Mul(math.Min(sa, 1) * b.Albedo * bi * r.Exposure * phase * 0.8)
+			ps = RGB(0.5, 0.6, 0.8).Mul(min(sa, 1) * b.Albedo * bi * r.Exposure * phase * 0.8)
 		}
 	}
 	if mi.Indoor {
@@ -480,16 +480,16 @@ func (r *Renderer) drawMesh(mi MeshInst) {
 		if n.Dot(a) > 0 {
 			n = n.Neg()
 		}
-		ndl := math.Max(0, n.Dot(L))
+		ndl := max(0, n.Dot(L))
 		col := t.Col.MulC(sun.Mul(ndl)).Add(t.Col.Mul(amb))
 		if best > 0 {
-			col = col.Add(t.Col.MulC(ps.Mul(math.Max(0, n.Dot(psDir)))))
+			col = col.Add(t.Col.MulC(ps.Mul(max(0, n.Dot(psDir)))))
 		}
 		view := a.Neg().Norm()
 		h := L.Add(view).Norm()
-		sp := math.Pow(math.Max(0, n.Dot(h)), 40)
+		sp := math.Pow(max(0, n.Dot(h)), 40)
 		if t.Glass {
-			col = col.Add(sun.Mul(sp * 1.5)).Add(RGB(0.02, 0.05, 0.1).Mul(math.Min(r.Exposure, 10)))
+			col = col.Add(sun.Mul(sp * 1.5)).Add(RGB(0.02, 0.05, 0.1).Mul(min(r.Exposure, 10)))
 		} else {
 			col = col.Add(sun.Mul(sp * 0.15))
 		}
@@ -499,7 +499,7 @@ func (r *Renderer) drawMesh(mi MeshInst) {
 				e *= 0.25 + 1.5*mi.Glow
 				col = col.Add(m.EngColOr().Mul(e))
 			} else {
-				col = col.Add(t.Col.Mul(e * math.Max(1, math.Min(r.Exposure, 5))))
+				col = col.Add(t.Col.Mul(e * max(1, min(r.Exposure, 5))))
 			}
 		}
 		r.rasterTri(a, b, c, col)
@@ -611,10 +611,10 @@ func (r *Renderer) rasterTri(a, b, c Vec3, col Col) {
 }
 
 func (r *Renderer) fillTri(a, b, c [3]float64, col Col) {
-	minX := int(math.Floor(math.Min(a[0], math.Min(b[0], c[0]))))
-	maxX := int(math.Ceil(math.Max(a[0], math.Max(b[0], c[0]))))
-	minY := int(math.Floor(math.Min(a[1], math.Min(b[1], c[1]))))
-	maxY := int(math.Ceil(math.Max(a[1], math.Max(b[1], c[1]))))
+	minX := int(math.Floor(min(a[0], min(b[0], c[0]))))
+	maxX := int(math.Ceil(max(a[0], max(b[0], c[0]))))
+	minY := int(math.Floor(min(a[1], min(b[1], c[1]))))
+	maxY := int(math.Ceil(max(a[1], max(b[1], c[1]))))
 	minX, minY = max(minX, 0), max(minY, 0)
 	maxX, maxY = min(maxX, r.W-1), min(maxY, r.H-1)
 	if minX > maxX || minY > maxY {

@@ -93,7 +93,7 @@ func (b *IB) addShipButtons(rooms []placed, fl float64, airC Vec3, airN Vec3) {
 	r0 := rooms[0]
 	cy := (r0.lo.Y + r0.hi.Y) / 2
 	if r0.s.Kind == SecBridge || r0.s.Kind == SecCockpit {
-		cy = r0.lo.Y + math.Min(1.2, (r0.hi.Y-r0.lo.Y)*0.3)
+		cy = r0.lo.Y + min(1.2, (r0.hi.Y-r0.lo.Y)*0.3)
 	}
 	b.buttonPanel(V(r0.hi.X, cy, fl+0.95), V(-1, 0, 0), V(0, 1, 0),
 		[]int{BtnPower, BtnLights, BtnAlert, BtnDock, BtnLockAll, BtnAirlock}, -1)
@@ -110,10 +110,10 @@ func (b *IB) addShipButtons(rooms []placed, fl float64, airC Vec3, airN Vec3) {
 		if di < 0 {
 			continue
 		}
-		if x := math.Min(1.25, rooms[i].hi.X-0.25); x > 1.05 {
+		if x := min(1.25, rooms[i].hi.X-0.25); x > 1.05 {
 			b.buttonPanel(V(x, y, fl+1.3), V(0, 1, 0), V(-1, 0, 0), []int{BtnLights, BtnDoorLock}, di)
 		}
-		if x := math.Min(1.25, rooms[i+1].hi.X-0.25); x > 1.05 {
+		if x := min(1.25, rooms[i+1].hi.X-0.25); x > 1.05 {
 			b.buttonPanel(V(x, y-wallT, fl+1.3), V(0, -1, 0), V(1, 0, 0), []int{BtnLights, BtnDoorLock}, di)
 		}
 	}

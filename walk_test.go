@@ -91,8 +91,8 @@ func TestDoorways(t *testing.T) {
 				setAxis(&b, d.Axis, axisOf(c, d.Axis)+half-0.15)
 				t0 := axisOf(c, ax) + side*0.2
 				t1 := axisOf(c, ax) + side*1.1
-				setAxis(&a, ax, math.Min(t0, t1))
-				setAxis(&b, ax, math.Max(t0, t1))
+				setAxis(&a, ax, min(t0, t1))
+				setAxis(&b, ax, max(t0, t1))
 				a.Z, b.Z = lo.Z+0.05, lo.Z+1.9
 				in.overlaps(a, b, func(i int, blo, bhi Vec3) {
 					t.Errorf("%s: door %q blocked by box %d (mat %d) %v..%v", in.Name, d.Name, i, in.Boxes[i].Mat, blo, bhi)

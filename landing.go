@@ -53,7 +53,7 @@ func (gc *groundCtx) roofBelow(pw Vec3) float64 {
 	top := ground + 400.0
 	var h gHit
 	if gc.hitBlock(i, j, bk, &ry, top, 400, false, &h) {
-		return math.Max(ground, top-h.t)
+		return max(ground, top-h.t)
 	}
 	return ground
 }
@@ -78,7 +78,7 @@ func (g *Game) landingInfo() landInfo {
 	if gc := curGround; gc != nil && gc.b == b {
 		li.roof = gc.roofBelow(s.Rel)
 	}
-	li.agl = math.Max(0, alt-li.roof)
+	li.agl = max(0, alt-li.roof)
 	if s.Landed {
 		li.agl, li.vs, li.gs = 0, 0, 0
 	}
@@ -121,7 +121,7 @@ func (g *Game) drawLandingHUD(li landInfo) {
 	// --- altitude tape (radar altitude)
 	alt := li.agl
 	steps := []float64{1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000}
-	span := math.Max(alt*0.7, 25)
+	span := max(alt*0.7, 25)
 	st := steps[len(steps)-1]
 	for _, s := range steps {
 		if s*float64(half) >= span {
@@ -173,7 +173,7 @@ func (g *Game) drawLandingHUD(li landInfo) {
 	// --- vertical speed indicator
 	vsMax := 60.0
 	pos := func(v float64) int {
-		f := math.Copysign(math.Sqrt(math.Min(math.Abs(v)/vsMax, 1)), v)
+		f := math.Copysign(math.Sqrt(min(math.Abs(v)/vsMax, 1)), v)
 		return cy - int(math.Round(f*float64(half)))
 	}
 	for k := -half; k <= half; k++ {

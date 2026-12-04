@@ -67,7 +67,7 @@ func (b *IB) lamp(lo, hi Vec3, c Col, inten, rng float64) {
 	i := b.emissive(lo, hi, MatLight, c.Mul(inten*0.35))
 	b.in.Boxes[i].Flags |= FNoCollide
 	cen := lo.Add(hi).Mul(0.5)
-	size := math.Max(hi.X-lo.X, hi.Y-lo.Y)
+	size := max(hi.X-lo.X, hi.Y-lo.Y)
 	if size > 3 {
 		// long strips: several lights along the strip
 		n := int(math.Ceil(size / 3))
@@ -79,7 +79,7 @@ func (b *IB) lamp(lo, hi Vec3, c Col, inten, rng float64) {
 			} else {
 				p.Y = cen.Y
 			}
-			b.light(p, c.Mul(inten/float64(n)*math.Min(size/3, float64(n))), rng, 0.3)
+			b.light(p, c.Mul(inten/float64(n)*min(size/3, float64(n))), rng, 0.3)
 		}
 		return
 	}
@@ -151,7 +151,7 @@ func (b *IB) sign(c Vec3, n Vec3, text string, h float64, col Col) {
 	a := textMask(strings.ToUpper(text), 48)
 	asp := float64(a.Rect.Dx()) / float64(a.Rect.Dy())
 	w := h * asp
-	th := math.Min(0.06, h*0.4)
+	th := min(0.06, h*0.4)
 	var lo, hi Vec3
 	var face int8
 	switch {
@@ -285,7 +285,7 @@ func (b *IB) ceilingLights(lo, hi Vec3, st Style) {
 				if y1-y0 < 0.4 {
 					y0, y1 = lo.Y+sy*float64(k)/float64(segs)+0.1, lo.Y+sy*float64(k+1)/float64(segs)-0.1
 				}
-				b.lamp(V(x-0.15, y0, z-0.05), V(x+0.15, y1, z), st.LightCol, st.LightInt, math.Max(8, (hi.Z-lo.Z)*3))
+				b.lamp(V(x-0.15, y0, z-0.05), V(x+0.15, y1, z), st.LightCol, st.LightInt, max(8, (hi.Z-lo.Z)*3))
 			}
 		}
 	} else {
@@ -299,7 +299,7 @@ func (b *IB) ceilingLights(lo, hi Vec3, st Style) {
 				if x1-x0 < 0.4 {
 					x0, x1 = lo.X+sx*float64(k)/float64(segs)+0.1, lo.X+sx*float64(k+1)/float64(segs)-0.1
 				}
-				b.lamp(V(x0, y-0.15, z-0.05), V(x1, y+0.15, z), st.LightCol, st.LightInt, math.Max(8, (hi.Z-lo.Z)*3))
+				b.lamp(V(x0, y-0.15, z-0.05), V(x1, y+0.15, z), st.LightCol, st.LightInt, max(8, (hi.Z-lo.Z)*3))
 			}
 		}
 	}
@@ -348,10 +348,10 @@ func (b *IB) wall(w int, lo, hi Vec3, st Style, ops []Opening) {
 		if trim && zb-za > 1.3 && za <= z0+1e-6 {
 			// kick plate and accent stripe, slightly proud of the wall
 			pa, pb := inner, inner+inward*0.025
-			a, c = mk(sa, sb, z0, z0+0.14, math.Min(pa, pb), math.Max(pa, pb))
+			a, c = mk(sa, sb, z0, z0+0.14, min(pa, pb), max(pa, pb))
 			b.add(a, c, MatPaint, st.Trim)
 			b.last().Flags |= FNoCollide
-			a, c = mk(sa, sb, z0+1.02, z0+1.1, math.Min(pa, pb), math.Max(pa, pb))
+			a, c = mk(sa, sb, z0+1.02, z0+1.1, min(pa, pb), max(pa, pb))
 			b.add(a, c, MatPaint, st.Accent)
 			b.last().Flags |= FNoCollide
 		}
@@ -375,7 +375,7 @@ func (b *IB) wall(w int, lo, hi Vec3, st Style, ops []Opening) {
 		}
 		// frame
 		fa, fb := inner-inward*0.02, inner+inward*0.05
-		fa, fb = math.Min(fa, fb), math.Max(fa, fb)
+		fa, fb = min(fa, fb), max(fa, fb)
 		fz0 := z0 + o.Sill
 		fr := 0.09
 		a, c := mk(oa-fr, oa, fz0, top+fr, fa, fb)
@@ -392,7 +392,7 @@ func (b *IB) wall(w int, lo, hi Vec3, st Style, ops []Opening) {
 			// window sill
 			if o.Sill > 0.3 {
 				pa, pb := inner, inner+inward*0.12
-				a, c = mk(oa, ob, fz0-0.05, fz0, math.Min(pa, pb), math.Max(pa, pb))
+				a, c = mk(oa, ob, fz0-0.05, fz0, min(pa, pb), max(pa, pb))
 				b.add(a, c, MatMetal, st.Trim.Mul(2.5))
 			}
 		case OpDoor, OpAirlock:
@@ -416,7 +416,7 @@ func (b *IB) wall(w int, lo, hi Vec3, st Style, ops []Opening) {
 			// door status light above the frame
 			la, lb := inner, inner+inward*0.04
 			lc := (oa + ob) / 2
-			a, c = mk(lc-0.18, lc+0.18, top+0.14, top+0.22, math.Min(la, lb), math.Max(la, lb))
+			a, c = mk(lc-0.18, lc+0.18, top+0.14, top+0.22, min(la, lb), max(la, lb))
 			gc := RGB(0.1, 1.0, 0.35)
 			if o.Kind == OpAirlock {
 				gc = RGB(1.0, 0.55, 0.1)
@@ -586,8 +586,8 @@ func (b *IB) cutFloor(lo, hi Vec3, z float64) {
 		}
 		piece(bx.Min.X, bx.Min.Y, bx.Max.X, lo.Y)
 		piece(bx.Min.X, hi.Y, bx.Max.X, bx.Max.Y)
-		piece(bx.Min.X, math.Max(lo.Y, bx.Min.Y), lo.X, math.Min(hi.Y, bx.Max.Y))
-		piece(hi.X, math.Max(lo.Y, bx.Min.Y), bx.Max.X, math.Min(hi.Y, bx.Max.Y))
+		piece(bx.Min.X, max(lo.Y, bx.Min.Y), lo.X, min(hi.Y, bx.Max.Y))
+		piece(hi.X, max(lo.Y, bx.Min.Y), bx.Max.X, min(hi.Y, bx.Max.Y))
 		if len(add) == 0 {
 			// wholly inside the hole: shrink to an invisible sliver under the floor
 			p := bx
@@ -628,7 +628,7 @@ func (b *IB) railing(a, c Vec3, h float64) {
 	l := c.Sub(a).Len()
 	n := int(l / 1.2)
 	for i := 0; i <= n; i++ {
-		p := a.Lerp(c, float64(i)/math.Max(float64(n), 1))
+		p := a.Lerp(c, float64(i)/max(float64(n), 1))
 		b.add(p, p.Add(V(0.05, 0.05, h)), MatMetal, RGB(0.45, 0.45, 0.47))
 	}
 	b.glass(vmin(a, c).Add(V(0.01, 0.01, 0.1)), vmax(a, c).Add(V(0.04, 0.04, h-0.06)))

@@ -34,7 +34,7 @@ func newSpots(soft float64, s []spot) *spotSet {
 		outer := sp.r * (1 + soft)
 		ss.v = append(ss.v, latLonVec(sp.lat, sp.lon))
 		// a slightly larger angle, so rounding never rejects a point inside
-		ss.cosO = append(ss.cosO, math.Cos(math.Min(outer+0.01, 180)*deg))
+		ss.cosO = append(ss.cosO, math.Cos(min(outer+0.01, 180)*deg))
 	}
 	return ss
 }
@@ -50,7 +50,7 @@ func spotMask(p Vec3, ss *spotSet) float64 {
 		outer := sp.r * (1 + soft)
 		d := math.Acos(clamp(dot, -1, 1)) / deg
 		if d < outer {
-			m = math.Max(m, 1-smoothstep(sp.r*(1-soft), outer, d))
+			m = max(m, 1-smoothstep(sp.r*(1-soft), outer, d))
 		}
 	}
 	return m
@@ -127,7 +127,7 @@ func surfaceSample(b *Body, p Vec3, fp float64, t float64, sunDot float64) SurfS
 			if fpk < 6 {
 				r1 := 1 - math.Abs(Noise3(q.X*0.06, q.Y*0.06, q.Z*0.06))
 				r2 := 1 - math.Abs(Noise3(q.X*0.17+4, q.Y*0.17, q.Z*0.17))
-				road := math.Max(smoothstep(0.965, 0.995, r1), 0.7*smoothstep(0.97, 0.995, r2))
+				road := max(smoothstep(0.965, 0.995, r1), 0.7*smoothstep(0.97, 0.995, r2))
 				near += road * smoothstep(6, 2, fpk) * (0.4 + 0.6*dens) * smoothstep(th-0.3, th, nl)
 			}
 			if fpk < 2 {
@@ -191,7 +191,7 @@ func surfaceSample(b *Body, p Vec3, fp float64, t float64, sunDot float64) SurfS
 		// polar caps (water/CO2 ice)
 		capN := smoothstep(78, 82, lat+3*n)
 		capS := smoothstep(-81, -85, lat+3*n)
-		c = c.Lerp(RGB(0.85, 0.83, 0.8), math.Max(capN, capS))
+		c = c.Lerp(RGB(0.85, 0.83, 0.8), max(capN, capS))
 		s.Albedo = c
 	case SJupiter:
 		s.Albedo = jupiterColor(p, lat, lon, t, fp)
@@ -333,7 +333,7 @@ func surfaceSample(b *Body, p Vec3, fp float64, t float64, sunDot float64) SurfS
 func streetGrid(x, y, block float64) float64 {
 	fx := math.Abs(x/block - math.Floor(x/block) - 0.5)
 	fy := math.Abs(y/block - math.Floor(y/block) - 0.5)
-	return math.Max(smoothstep(0.38, 0.5, fx), smoothstep(0.38, 0.5, fy))
+	return max(smoothstep(0.38, 0.5, fx), smoothstep(0.38, 0.5, fy))
 }
 
 type band struct {
@@ -377,14 +377,14 @@ func jupiterColor(p Vec3, lat, lon, t float64, fp float64) Col {
 	oct := octFor(fp, 40, 8)
 	q := Vec3{p.X * 5, p.Y * 5, p.Z * 32}
 	n := FBM(q, oct, 2, 0.55)
-	w := FBM(Vec3{p.X * 10, p.Y * 10, p.Z * 14}.Add(V(3, 1, 2)), math.Max(oct-1, 1), 2, 0.55)
+	w := FBM(Vec3{p.X * 10, p.Y * 10, p.Z * 14}.Add(V(3, 1, 2)), max(oct-1, 1), 2, 0.55)
 	// turbulence is strongest at band edges
 	latw := lat + n*2.2 + w*1.8
 	c := bandColor(jupiterBands, latw)
 	fine := math.Sin(latw*deg*70 + n*5)
 	c = c.Mul(1 + 0.07*fine + 0.1*n)
 	// festoons and white ovals
-	ov := FBM(p.Mul(18).Add(V(7, 7, 7)), math.Max(oct-2, 1), 2, 0.5)
+	ov := FBM(p.Mul(18).Add(V(7, 7, 7)), max(oct-2, 1), 2, 0.5)
 	c = c.Lerp(RGB(0.95, 0.92, 0.86), smoothstep(0.35, 0.55, ov)*0.5*smoothstep(25, 40, math.Abs(lat)))
 	// Great Red Spot (an oval at 22 S)
 	dlat := (lat + 22.4) / 5.5

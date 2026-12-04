@@ -180,7 +180,7 @@ var sunWhite = blackbodyRaw(5772)
 func Blackbody(t float64) Col {
 	c := blackbodyRaw(t)
 	c = Col{c.R / sunWhite.R, c.G / sunWhite.G, c.B / sunWhite.B}
-	m := math.Max(float64(c.R), math.Max(float64(c.G), float64(c.B)))
+	m := max(float64(c.R), max(float64(c.G), float64(c.B)))
 	return c.Mul(1 / m)
 }
 
@@ -202,7 +202,7 @@ func blackbodyRaw(t float64) Col {
 	}
 	r, g, b = clamp(r, 0, 255), clamp(g, 0, 255), clamp(b, 0, 255)
 	c := SRGB8(int(r), int(g), int(b))
-	m := math.Max(float64(c.R), math.Max(float64(c.G), float64(c.B)))
+	m := max(float64(c.R), max(float64(c.G), float64(c.B)))
 	return c.Mul(1 / m)
 }
 func (c Col) Sub(d Col) Col { return Col{c.R - d.R, c.G - d.G, c.B - d.B} }

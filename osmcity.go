@@ -261,7 +261,7 @@ func nearOSMCity(lat, lon, reach float64) *osmCity {
 	for _, e := range osmCities() {
 		dy := (lat - e.lat) * 111195
 		dx := angWrap(lon-e.lon) * 111195 * math.Cos(lat*deg)
-		if r := math.Max(e.half, 10000) + reach; math.Abs(dx) < r && math.Abs(dy) < r {
+		if r := max(e.half, 10000) + reach; math.Abs(dx) < r && math.Abs(dy) < r {
 			return loadOSMCity(e.key)
 		}
 	}
@@ -416,8 +416,8 @@ func parseOSMCity(key string) (*osmCity, error) {
 		for _, r := range b.rings {
 			cum := make([]float64, len(r)+1)
 			for k, p := range r {
-				b.x0, b.y0 = math.Min(b.x0, p.x), math.Min(b.y0, p.y)
-				b.x1, b.y1 = math.Max(b.x1, p.x), math.Max(b.y1, p.y)
+				b.x0, b.y0 = min(b.x0, p.x), min(b.y0, p.y)
+				b.x1, b.y1 = max(b.x1, p.x), max(b.y1, p.y)
 				q := r[(k+1)%len(r)]
 				cum[k+1] = cum[k] + math.Hypot(q.x-p.x, q.y-p.y)
 			}
@@ -433,7 +433,7 @@ func parseOSMCity(key string) (*osmCity, error) {
 			case bHouse:
 				h = 7.5 * hv
 			case bApartments:
-				h = math.Max(12, st.defH) * hv
+				h = max(12, st.defH) * hv
 			case bCommercial:
 				h = st.defH * 1.1 * hv
 			case bIndustrial:
@@ -441,7 +441,7 @@ func parseOSMCity(key string) (*osmCity, error) {
 			case bChurch:
 				h = 18 * hv
 			case bCivic, bHistoric:
-				h = math.Max(16, st.defH) * hv
+				h = max(16, st.defH) * hv
 			case bRoof:
 				h = 5
 			default:
@@ -450,13 +450,13 @@ func parseOSMCity(key string) (*osmCity, error) {
 			if area < 25 {
 				h = 3
 			} else if area < 80 {
-				h = math.Min(h, 7)
+				h = min(h, 7)
 			}
 		}
 		b.z1 = h
-		b.z0 = math.Min(rb.minH, h-0.5)
+		b.z0 = min(rb.minH, h-0.5)
 		if rb.kind == bRoof && rb.minH == 0 {
-			b.z0 = math.Max(0, h-1)
+			b.z0 = max(0, h-1)
 		}
 		b.kind = rb.kind
 		// roof
@@ -476,12 +476,12 @@ func parseOSMCity(key string) (*osmCity, error) {
 		case 1, 2, 3, 6:
 			rh := rb.roofH
 			if rh <= 0 {
-				rh = math.Min(inr*0.75, 6)
+				rh = min(inr*0.75, 6)
 				if b.roof == 6 || b.roof == 3 {
-					rh = math.Min(inr*1.4, 25)
+					rh = min(inr*1.4, 25)
 				}
 			}
-			rh = math.Min(rh, h-b.z0-1)
+			rh = min(rh, h-b.z0-1)
 			if rh > 0.3 && inr > 0.5 {
 				b.eave = h - rh
 				b.slope = rh / inr
@@ -491,21 +491,21 @@ func parseOSMCity(key string) (*osmCity, error) {
 		case 4:
 			rh := rb.roofH
 			if rh <= 0 {
-				rh = math.Min(inr, h*0.4)
+				rh = min(inr, h*0.4)
 			}
 			b.eave = h - rh
 		case 5:
 			rh := rb.roofH
 			if rh <= 0 {
-				rh = math.Min(3, h-b.z0-0.5)
+				rh = min(3, h-b.z0-0.5)
 			}
-			rh = math.Min(rh, h-b.z0)
+			rh = min(rh, h-b.z0)
 			b.eave = h - rh
 			b.dx, b.dy = math.Sin(rb.roofDir*deg), math.Cos(rb.roofDir*deg)
 			b.p0, b.p1 = math.Inf(1), math.Inf(-1)
 			for _, p := range b.rings[0] {
 				q := p.x*b.dx + p.y*b.dy
-				b.p0, b.p1 = math.Min(b.p0, q), math.Max(b.p1, q)
+				b.p0, b.p1 = min(b.p0, q), max(b.p1, q)
 			}
 			if b.p1-b.p0 < 0.1 || rh < 0.2 {
 				b.roof = 0
@@ -577,7 +577,7 @@ func parseOSMCity(key string) (*osmCity, error) {
 			b.lit = 0.05
 		}
 		c.bld = append(c.bld, b)
-		c.maxH = math.Max(c.maxH, b.z1)
+		c.maxH = max(c.maxH, b.z1)
 	}
 
 	// roads -> segments and lamps
@@ -730,11 +730,11 @@ func inradius(rs [][]o2, x0, y0, x1, y1 float64) float64 {
 			y := y0 + (y1-y0)*(float64(j)+0.5)/float64(n)
 			if inRings(rs, x, y) {
 				d, _, _ := edgeDist(rs, x, y)
-				best = math.Max(best, d)
+				best = max(best, d)
 			}
 		}
 	}
-	return math.Max(best, 0.5)
+	return max(best, 0.5)
 }
 
 // osmPixAng is the camera's pixel angle (lattice filtering).
@@ -770,7 +770,7 @@ func (b *oBld) roofAt(x, y float64) (h, gx, gy float64) {
 	case 4:
 		d, ex, ey := edgeDist(b.rings, x, y)
 		f := clamp(d/b.dmax, 0, 1)
-		s := math.Sqrt(math.Max(1e-4, 1-(1-f)*(1-f)))
+		s := math.Sqrt(max(1e-4, 1-(1-f)*(1-f)))
 		rh := b.z1 - b.eave
 		g := rh * (1 - f) / s / b.dmax
 		return b.eave + rh*s, ex * g, ey * g
@@ -804,11 +804,11 @@ func (c *osmCity) fillRings(rs [][]o2, f func(k int)) {
 	y0, y1 := math.Inf(1), math.Inf(-1)
 	for _, r := range rs {
 		for _, p := range r {
-			y0, y1 = math.Min(y0, p.y), math.Max(y1, p.y)
+			y0, y1 = min(y0, p.y), max(y1, p.y)
 		}
 	}
-	j0 := int(math.Max(0, math.Floor((y0-c.ry0)/c.res)))
-	j1 := int(math.Min(float64(c.rn-1), math.Ceil((y1-c.ry0)/c.res)))
+	j0 := int(max(0, math.Floor((y0-c.ry0)/c.res)))
+	j1 := int(min(float64(c.rn-1), math.Ceil((y1-c.ry0)/c.res)))
 	var xs []float64
 	for j := j0; j <= j1; j++ {
 		y := c.ry0 + (float64(j)+0.5)*c.res
@@ -823,8 +823,8 @@ func (c *osmCity) fillRings(rs [][]o2, f func(k int)) {
 		}
 		sortF(xs)
 		for k := 0; k+1 < len(xs); k += 2 {
-			i0 := int(math.Max(0, math.Ceil((xs[k]-c.rx0)/c.res-0.5)))
-			i1 := int(math.Min(float64(c.rn-1), math.Floor((xs[k+1]-c.rx0)/c.res-0.5)))
+			i0 := int(max(0, math.Ceil((xs[k]-c.rx0)/c.res-0.5)))
+			i1 := int(min(float64(c.rn-1), math.Floor((xs[k+1]-c.rx0)/c.res-0.5)))
 			for i := i0; i <= i1; i++ {
 				f(j*c.rn + i)
 			}
@@ -846,8 +846,8 @@ func sortF(a []float64) {
 
 // thick line: f(k, d) for pixels within w of the segment (d = distance)
 func (c *osmCity) strokeSeg(ax, ay, bx, by, w float64, f func(k int, d float64)) {
-	x0, x1 := math.Min(ax, bx)-w, math.Max(ax, bx)+w
-	y0, y1 := math.Min(ay, by)-w, math.Max(ay, by)+w
+	x0, x1 := min(ax, bx)-w, max(ax, bx)+w
+	y0, y1 := min(ay, by)-w, max(ay, by)+w
 	i0, j0 := c.pix(x0, y0)
 	i1, j1 := c.pix(x1, y1)
 	i0, j0 = max(i0, 0), max(j0, 0)
@@ -1112,18 +1112,18 @@ func (c *osmCity) buildGrid() {
 		b := &c.bld[bi]
 		box(b.x0, b.y0, b.x1, b.y1, func(k int) {
 			c.cellB[k] = append(c.cellB[k], int32(bi))
-			c.cellH[k] = float32(math.Max(float64(c.cellH[k]), b.z1))
+			c.cellH[k] = float32(max(float64(c.cellH[k]), b.z1))
 		})
 	}
 	for ti, t := range c.trees {
 		box(t.x-t.r, t.y-t.r, t.x+t.r, t.y+t.r, func(k int) {
 			c.cellT[k] = append(c.cellT[k], int32(ti))
-			c.cellH[k] = float32(math.Max(float64(c.cellH[k]), t.z+t.r))
+			c.cellH[k] = float32(max(float64(c.cellH[k]), t.z+t.r))
 		})
 	}
 	for si, s := range c.segs {
 		w := s.hw + 3.5
-		box(math.Min(s.ax, s.bx)-w, math.Min(s.ay, s.by)-w, math.Max(s.ax, s.bx)+w, math.Max(s.ay, s.by)+w, func(k int) {
+		box(min(s.ax, s.bx)-w, min(s.ay, s.by)-w, max(s.ax, s.bx)+w, max(s.ay, s.by)+w, func(k int) {
 			c.cellS[k] = append(c.cellS[k], int32(si))
 		})
 	}
@@ -1196,8 +1196,8 @@ func (b *oBld) hit(ry *gRay, oh, tmin, tmax float64) (t float64, face int8, n Ve
 	if th0 > th1 {
 		th0, th1 = th1, th0
 	}
-	ta := math.Max(math.Max(tx0, ty0), math.Max(th0, tmin))
-	tb := math.Min(math.Min(tx1, ty1), math.Min(th1, tmax))
+	ta := max(max(tx0, ty0), max(th0, tmin))
+	tb := min(min(tx1, ty1), min(th1, tmax))
 	if ta > tb {
 		return
 	}
@@ -1260,7 +1260,7 @@ func (b *oBld) hit(ry *gRay, oh, tmin, tmax float64) (t float64, face int8, n Ve
 	if te0 > te1 {
 		te0, te1 = te1, te0
 	}
-	r0, r1 := math.Max(ta, te0), math.Min(t, math.Min(tb, te1))
+	r0, r1 := max(ta, te0), min(t, min(tb, te1))
 	if r0 >= r1 {
 		return
 	}
@@ -1331,8 +1331,8 @@ func (c *osmCity) trace(pr *gRay, t0, t1 float64, any bool, h *gHit) bool {
 		if ay0 > ay1 {
 			ay0, ay1 = ay1, ay0
 		}
-		t0 = math.Max(t0, math.Max(ax0, ay0)+1e-6)
-		t1 = math.Min(t1, math.Min(ax1, ay1))
+		t0 = max(t0, max(ax0, ay0)+1e-6)
+		t1 = min(t1, min(ax1, ay1))
 	}
 	if t0 >= t1 {
 		return false
@@ -1362,11 +1362,11 @@ func (c *osmCity) trace(pr *gRay, t0, t1 float64, any bool, h *gHit) bool {
 	dtx, dty := c.cs*math.Abs(ry.ivx), c.cs*math.Abs(ry.ivy)
 	t := t0
 	for steps := 0; steps < 2000 && t < t1; steps++ {
-		tn := math.Min(math.Min(tmx, tmy), t1)
+		tn := min(min(tmx, tmy), t1)
 		k := j*c.gn + i
 		tm := (t + tn) / 2
 		oh := ry.oh + ry.kap*tm*tm
-		if math.Min(oh+ry.vh*t, oh+ry.vh*tn) < float64(c.cellH[k]) {
+		if min(oh+ry.vh*t, oh+ry.vh*tn) < float64(c.cellH[k]) {
 			best := tn + 1e-6
 			found := false
 			for _, bi := range c.cellB[k] {
@@ -1390,7 +1390,7 @@ func (c *osmCity) trace(pr *gRay, t0, t1 float64, any bool, h *gHit) bool {
 					continue
 				}
 				if any {
-					h.occl = math.Max(h.occl, 0.8)
+					h.occl = max(h.occl, 0.8)
 					return true
 				}
 				best, found = tt, true
@@ -1425,7 +1425,7 @@ func (c *osmCity) trace(pr *gRay, t0, t1 float64, any bool, h *gHit) bool {
 // surf: the ground at city coordinates.
 func (c *osmCity) surf(x, y, fpm, night, t float64) (s gSurf) {
 	// pick the map level by footprint
-	lf := math.Log2(math.Max(fpm, 1e-3) / c.res)
+	lf := math.Log2(max(fpm, 1e-3) / c.res)
 	if lf <= 0 {
 		s.alb, s.emit = c.sample(0, x, y)
 	} else {
@@ -1553,7 +1553,7 @@ func (c *osmCity) surf(x, y, fpm, night, t float64) (s gSurf) {
 		for _, li := range c.cellL[k] {
 			l := c.lamps[li]
 			d2 := (x-l.x)*(x-l.x) + (y-l.y)*(y-l.y)
-			w := math.Max(0.5, fpm)
+			w := max(0.5, fpm)
 			s.emit = s.emit.Add(c.st.lamp.Mul(night * 3 * 0.25 / (w * w) * math.Exp(-d2/(w*w))))
 		}
 	}
@@ -1625,7 +1625,7 @@ func (c *osmCity) shade(gc *groundCtx, h *gHit, d Vec3, fpm, night float64) (alb
 	} else if b.kind == bChurch {
 		cw = 5
 	}
-	nb := math.Max(1, math.Round(el/cw))
+	nb := max(1, math.Round(el/cw))
 	pos := h.os * nb
 	if h.oedge == len(r)-1 {
 		// the closing edge runs from the last vertex to the first
@@ -1669,7 +1669,7 @@ func (c *osmCity) shade(gc *groundCtx, h *gHit, d Vec3, fpm, night float64) (alb
 		if fu > 0.35 && fu < 0.65 && hz > 3 && hz < b.eave-b.z0-3 {
 			top := b.eave - b.z0 - 3
 			k := (fu - 0.5) / 0.15
-			if hz < top-1.5 || (hz-(top-1.5))/1.5 < math.Sqrt(math.Max(0, 1-k*k)) {
+			if hz < top-1.5 || (hz-(top-1.5))/1.5 < math.Sqrt(max(0, 1-k*k)) {
 				win = 1
 			}
 		}
@@ -1832,13 +1832,13 @@ func mipChain(alb, emi []float32, n int, res float64) []gMip {
 
 // edgeFade: 1 inside the mapped area, falling to 0 over its last 1.5 km.
 func (c *osmCity) edgeFade(x, y float64) float64 {
-	h := math.Max(c.half, c.ringHalf)
-	return smoothstep(h, h-1500, math.Max(math.Abs(x), math.Abs(y)))
+	h := max(c.half, c.ringHalf)
+	return smoothstep(h, h-1500, max(math.Abs(x), math.Abs(y)))
 }
 
 // coversAny: inside the detailed centre or the ring map.
 func (c *osmCity) coversAny(x, y float64) bool {
-	h := math.Max(c.half, c.ringHalf)
+	h := max(c.half, c.ringHalf)
 	return math.Abs(x) < h && math.Abs(y) < h
 }
 
@@ -1849,7 +1849,7 @@ func (c *osmCity) surfAny(x, y, fpm, night, t float64) gSurf {
 	}
 	var s gSurf
 	h := c.ringHalf
-	lf := math.Log2(math.Max(fpm, 1e-3) / ringRes)
+	lf := math.Log2(max(fpm, 1e-3) / ringRes)
 	if lf <= 0 {
 		s.alb, s.emit = sampleMip(&c.ring[0], -h, -h, x, y)
 	} else {

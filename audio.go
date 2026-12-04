@@ -83,7 +83,7 @@ type svf struct{ low, band float64 }
 
 // process runs a Chamberlin state-variable filter and returns the band-pass.
 func (f *svf) bp(x, fc, q float64) float64 {
-	g := 2 * math.Sin(math.Pi*math.Min(fc, sampleRate/6)/sampleRate)
+	g := 2 * math.Sin(math.Pi*min(fc, sampleRate/6)/sampleRate)
 	f.low += g * f.band
 	high := x - f.low - q*f.band
 	f.band += g * high
@@ -484,7 +484,7 @@ func (g *Game) updateAudio(dt float64) {
 	// airflow over the hull: dynamic pressure
 	if a := s.Ref.Atmo; a != nil && s.Ref.Kind != KStar && !inQT {
 		h := s.Altitude()
-		rho := math.Exp(-math.Max(h, 0) / a.HR)
+		rho := math.Exp(-max(h, 0) / a.HR)
 		v := s.RelVel.Sub(s.airVel()).Len() * 1000
 		q := rho * v * v / (1.2 * 250 * 250)
 		p.Wind = clamp(math.Sqrt(q), 0, 1)
@@ -494,7 +494,7 @@ func (g *Game) updateAudio(dt float64) {
 	case QSpool:
 		p.Spool = clamp(g.Effects.Spool, 0.15, 1)
 	case QTravel:
-		p.QT = clamp(s.QV/math.Max(s.QVmax, 1e-9), 0.3, 1)
+		p.QT = clamp(s.QV/max(s.QVmax, 1e-9), 0.3, 1)
 	}
 	// landing aids
 	li := g.Land

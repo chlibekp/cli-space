@@ -623,7 +623,7 @@ func (g *Game) drawSchematic(x, y, w, h int) {
 			l1 := math.Abs(py - ry)
 			l2 := math.Abs(px - rx)
 			L := l1 + l2
-			sp := 6 + 10*math.Min(mw/5, 3)
+			sp := 6 + 10*min(mw/5, 3)
 			from, to := 0.0, 1.0
 			if c.power == -2 && ys.BattFlow < 0 {
 				from, to = 1, 0
@@ -712,14 +712,14 @@ func meshTopView(cv *Canvas, m *Mesh, fill float64) func(fx, fy float64) (float6
 	minX, maxX, minY, maxY := math.Inf(1), math.Inf(-1), math.Inf(1), math.Inf(-1)
 	for _, t := range m.Tris {
 		for _, v := range []Vec3{t.A, t.B, t.C} {
-			minX, maxX = math.Min(minX, v.X), math.Max(maxX, v.X)
-			minY, maxY = math.Min(minY, v.Y), math.Max(maxY, v.Y)
+			minX, maxX = min(minX, v.X), max(maxX, v.X)
+			minY, maxY = min(minY, v.Y), max(maxY, v.Y)
 		}
 	}
-	hw := math.Max(math.Abs(minX), math.Abs(maxX))
-	hl := math.Max(math.Abs(minY), math.Abs(maxY))
+	hw := max(math.Abs(minX), math.Abs(maxX))
+	hl := max(math.Abs(minY), math.Abs(maxY))
 	pw, ph := float64(cv.PW()), float64(cv.PH())
-	sc := math.Min(pw*fill/2/hw, ph*fill/2/hl)
+	sc := min(pw*fill/2/hw, ph*fill/2/hl)
 	cx, cy := pw/2, ph/2
 	toPx := func(v Vec3) (float64, float64) { return cx + v.X*sc, cy - v.Y*sc }
 	tris := append([]Tri(nil), m.Tris...)
@@ -841,7 +841,7 @@ func (g *Game) pagePower(x, y, w, h int) {
 	row++
 	maxMW := 1.0
 	for i := range ys.Cons {
-		maxMW = math.Max(maxMW, math.Max(ys.Cons[i].Demand, ys.Cons[i].Supply)*1.15)
+		maxMW = max(maxMW, max(ys.Cons[i].Demand, ys.Cons[i].Supply)*1.15)
 	}
 	for i := range ys.Cons {
 		if row >= iy+ih {
@@ -855,7 +855,7 @@ func (g *Game) pagePower(x, y, w, h int) {
 		bwid := iw - 16 - 10
 		hbar(ov, ix+16, row, bwid, c.Supply/maxMW, col, uiPanel)
 		// demand tick
-		dx := ix + 16 + int(math.Min(c.Demand/maxMW, 1)*float64(bwid-1))
+		dx := ix + 16 + int(min(c.Demand/maxMW, 1)*float64(bwid-1))
 		if c.On && c.Demand > c.Supply*1.02 {
 			txt(ov, dx, row, "┃", uiBad, uiPanel)
 		}
@@ -894,7 +894,7 @@ func fmtMWs(mw float64) string {
 func dial(cv *Canvas, f, set float64, showSet bool, ramp func(float64) [3]uint8) {
 	pw, ph := float64(cv.PW()), float64(cv.PH())
 	cx, cy := pw/2, ph*0.55
-	r := math.Min(pw/2, ph*0.5) - 1
+	r := min(pw/2, ph*0.5) - 1
 	a0, a1 := 135.0*deg, 405.0*deg
 	for py := 0; py < cv.PH(); py++ {
 		for px := 0; px < cv.PW(); px++ {
@@ -1019,7 +1019,7 @@ func (g *Game) pagePropulsion(x, y, w, h int) {
 	kv("Δv left", fmt.Sprintf("%.1f km/s", s.DeltaV()), uiAccent)
 	fullF := s.Spec.Mass * s.Spec.AccFwd * 1000 * ys.ModeThrust() * ys.Limiter // N
 	mdot := fullF / (isp * g0)
-	kv("Full burn", fmtDur(ys.H2/math.Max(mdot, 1e-9)), uiValue)
+	kv("Full burn", fmtDur(ys.H2/max(mdot, 1e-9)), uiValue)
 	if ys.H2Flow > 1e-4 {
 		kv("At this rate", fmtDur(ys.H2/ys.H2Flow), uiWarn)
 	}
@@ -1093,13 +1093,13 @@ func (g *Game) drawThrusters(x, y, w, h int) {
 	minY, maxY, minZ, maxZ := math.Inf(1), math.Inf(-1), math.Inf(1), math.Inf(-1)
 	for _, t := range m.Tris {
 		for _, v := range []Vec3{t.A, t.B, t.C} {
-			minY, maxY = math.Min(minY, v.Y), math.Max(maxY, v.Y)
-			minZ, maxZ = math.Min(minZ, v.Z), math.Max(maxZ, v.Z)
+			minY, maxY = min(minY, v.Y), max(maxY, v.Y)
+			minZ, maxZ = min(minZ, v.Z), max(maxZ, v.Z)
 		}
 	}
-	hl := math.Max(-minY, maxY)
-	hz := math.Max(math.Max(-minZ, maxZ), hl*0.12)
-	sc := math.Min(ph*0.62/2/hl, pw*0.5/2/hz)
+	hl := max(-minY, maxY)
+	hz := max(max(-minZ, maxZ), hl*0.12)
+	sc := min(ph*0.62/2/hl, pw*0.5/2/hz)
 	cx, cy := pw/2, ph/2
 	for _, t := range m.Tris {
 		n := t.B.Sub(t.A).Cross(t.C.Sub(t.A)).Norm()
@@ -1244,7 +1244,7 @@ func (g *Game) pageThermal(x, y, w, h int) {
 	kv("Pump power", pct(ys.CoolSet), uiValue)
 	kv("Radiators", map[bool]string{true: "DEPLOYED", false: "STOWED"}[ys.Radiator], uiValue)
 	kv("Environment", fmtK(ys.envTemp), uiValue)
-	ir := (ys.Temp[THull]/300)*(ys.Temp[THull]/300)*(ys.Temp[THull]/300)*(ys.Temp[THull]/300)*0.3 + rej/ys.Spec.ReactorMW*b2f(ys.Radiator)*0.7 + ys.ThrustKN/math.Max(ys.Spec.ReactorMW*60, 1)
+	ir := (ys.Temp[THull]/300)*(ys.Temp[THull]/300)*(ys.Temp[THull]/300)*(ys.Temp[THull]/300)*0.3 + rej/ys.Spec.ReactorMW*b2f(ys.Radiator)*0.7 + ys.ThrustKN/max(ys.Spec.ReactorMW*60, 1)
 	kv("IR signature", fmt.Sprintf("%.0f%%", clamp(ir, 0, 9.99)*100/2), uiValue)
 	// cooling loop diagram
 	if row+3 < iy+ih {
@@ -1325,7 +1325,7 @@ func (g *Game) pageQuantum(x, y, w, h int) {
 		label = fmt.Sprintf("SPOOLING %3.0f%%", f*100)
 		col = uiWarn
 	case QTravel:
-		f = clamp(s.QV/math.Max(s.QVmax, 1e-9), 0, 1)
+		f = clamp(s.QV/max(s.QVmax, 1e-9), 0, 1)
 		label = "IN TRANSIT " + fmtSpeed(s.QV)
 		col = uiCyan
 	}
@@ -1367,7 +1367,7 @@ func (g *Game) pageQuantum(x, y, w, h int) {
 			}
 			txt(ov, ix+14+i, row, "▮", c, uiPanel)
 		}
-		rtxt(ov, ix+iw, row, fmt.Sprintf("%3.0f%%→%3.0f%%", fNow*100, math.Max(fAfter, 0)*100), uiValue, uiPanel)
+		rtxt(ov, ix+iw, row, fmt.Sprintf("%3.0f%%→%3.0f%%", fNow*100, max(fAfter, 0)*100), uiValue, uiPanel)
 		row++
 	}
 	t := g.Target
@@ -1390,7 +1390,7 @@ func (g *Game) pageQuantum(x, y, w, h int) {
 		v := s.Spec.QSpeed * CLight * ys.QSpeedSet
 		mode := "Quantum cruise"
 		if jump {
-			v = math.Max(dist/18, s.Spec.QSpeed*CLight)
+			v = max(dist/18, s.Spec.QSpeed*CLight)
 			mode = "FOLD JUMP"
 		}
 		kv("Mode", mode, map[bool][3]uint8{true: uiViolet, false: uiCyan}[jump])
@@ -1443,14 +1443,14 @@ func (g *Game) starChart(x, y, w, h int) {
 	for _, o := range g.U.Systems {
 		d := o.Pos.Sub(cur.Pos).Len() / LY
 		if d < 60 {
-			far = math.Max(far, d)
+			far = max(far, d)
 		}
 	}
-	span := math.Max(math.Min(far*1.1, math.Max(rangeLY*1.15, 14)), 6)
+	span := max(min(far*1.1, max(rangeLY*1.15, 14)), 6)
 	cv := NewCanvas(x, y, w, h, uiPanel)
 	pw, ph := float64(cv.PW()), float64(cv.PH())
 	cx, cy := pw/2, ph/2
-	sc := math.Min(pw/2, ph/2) / span
+	sc := min(pw/2, ph/2) / span
 	// distance rings
 	for _, r := range []float64{1, 2, 5, 10, 20, 50, 100} {
 		if r > span {
@@ -1706,7 +1706,7 @@ func (g *Game) pageNav(x, y, w, h int) {
 	mkv(0, "Δv circularize", fmtSpeed(dvC), uiAccent)
 	mkv(1, "Burn time", burn(dvC), uiValue)
 	row++
-	mkv(0, "Δv to escape", fmtSpeed(math.Max(0, el.vEsc-el.speed)), uiValue)
+	mkv(0, "Δv to escape", fmtSpeed(max(0, el.vEsc-el.speed)), uiValue)
 	mkv(1, "Δv available", fmt.Sprintf("%.1f km/s", s.DeltaV()), uiValue)
 	row++
 	mkv(0, "Hold", holdNames[ys.Hold], uiAccent)
@@ -1775,13 +1775,13 @@ func (g *Game) orbitDiagram(x, y, w, h int, el orbitEl) {
 	// extent
 	ext := el.radius * 1.3
 	if el.e < 1 && !math.IsInf(el.ap, 0) {
-		ext = math.Max(ext, (el.ap+ref.Radius)*1.1)
+		ext = max(ext, (el.ap+ref.Radius)*1.1)
 	} else {
-		ext = math.Max(ext, el.radius*2.2)
+		ext = max(ext, el.radius*2.2)
 	}
-	ext = math.Max(ext, ref.Radius*1.25)
+	ext = max(ext, ref.Radius*1.25)
 	if ref.SOI > 0 && !math.IsInf(ref.SOI, 0) {
-		ext = math.Min(ext, ref.SOI*1.05)
+		ext = min(ext, ref.SOI*1.05)
 	}
 	// centre the ellipse: offset by -a*e along P for bound orbits
 	off := 0.0
@@ -1789,7 +1789,7 @@ func (g *Game) orbitDiagram(x, y, w, h int, el orbitEl) {
 		off = -el.a * el.e * 0.5
 	}
 	// terminal cells are ~2:1, braille dots are 2x4 per cell: dots are square-ish
-	sc := math.Min(dw/2, dh/2) / ext
+	sc := min(dw/2, dh/2) / ext
 	cx, cy := dw/2-off*sc, dh/2
 	pt := func(xx, yy float64) (float64, float64) { return cx + xx*sc, cy - yy*sc }
 	// body
@@ -1876,7 +1876,7 @@ func (g *Game) navball(x, y, w, h int) {
 	bw := w - infoW
 	cv := NewCanvas(x, y, bw, h, uiPanel)
 	pw, ph := float64(cv.PW()), float64(cv.PH())
-	R := math.Min(pw, ph)/2 - 1
+	R := min(pw, ph)/2 - 1
 	cx, cy := pw/2, ph/2
 	up := s.Rel.Norm()
 	north := ref.AZ

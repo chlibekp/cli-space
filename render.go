@@ -168,8 +168,8 @@ func (r *Renderer) computeExposure() {
 	st := r.Sys.Star
 	d := st.Pos.Sub(r.CamPos).Len() / AU
 	lum := math.Pow(10, -0.4*(st.AbsMag-4.83))
-	irr := lum / math.Max(d*d, 1e-6)
-	e := 1 / math.Max(irr, 1e-9)
+	irr := lum / max(d*d, 1e-6)
+	e := 1 / max(irr, 1e-9)
 	e = math.Pow(clamp(e, 0.05, 5000), 0.75)
 	// eye adaptation: inside a daylit atmosphere (stars washed out) open up a little
 	e *= 1 + 0.8*(1-clamp(r.StarDim, 0, 1))
@@ -182,7 +182,7 @@ func starIrradiance(s *Body, p Vec3) (float64, Vec3) {
 	d := v.Len()
 	lum := math.Pow(10, -0.4*(s.AbsMag-4.83))
 	da := d / AU
-	return lum / math.Max(da*da, 1e-12), v.Mul(1 / d)
+	return lum / max(da*da, 1e-12), v.Mul(1 / d)
 }
 
 // ---------------------------------------------------------------------------
@@ -236,7 +236,7 @@ func (r *Renderer) drawBackground() {
 		}
 	})
 	// procedural faint stars (at infinity); fewer and dimmer on small screens
-	mlim := 5.0 + 2.5*math.Log10(math.Max(float64(r.W)*float64(r.H)/(r.Aspect*r.Aspect), 1000)/20000)
+	mlim := 5.0 + 2.5*math.Log10(max(float64(r.W)*float64(r.H)/(r.Aspect*r.Aspect), 1000)/20000)
 	mlim += 1.2 * math.Log10(75*deg/r.FOV)
 	for _, s := range r.U.Bg {
 		if s.Mag > mlim {
@@ -283,7 +283,7 @@ func (r *Renderer) point(v Vec3, inten float64, c Col, dist float64) {
 		return
 	}
 	i := iy*r.W + ix
-	if r.Depth[i] < math.Min(z, dist) {
+	if r.Depth[i] < min(z, dist) {
 		return
 	}
 	if inten > 8 {
@@ -293,7 +293,7 @@ func (r *Renderer) point(v Vec3, inten float64, c Col, dist float64) {
 	add := c.Mul(inten)
 	r.FB[i] = r.FB[i].Add(add)
 	if inten > 1.2 {
-		g := c.Mul(math.Min(inten*0.12, 3))
+		g := c.Mul(min(inten*0.12, 3))
 		if ix > 0 {
 			r.FB[i-1] = r.FB[i-1].Add(g)
 		}
@@ -355,7 +355,7 @@ func (r *Renderer) drawBodies() {
 		pi.On = front && x >= 0 && y >= 0 && x < float64(r.W) && y < float64(r.H)
 		if b.Kind == KStation {
 			// stations are drawn as meshes when close, points when far
-			radPx := b.Radius / math.Max(dist, 1e-9) * r.scale
+			radPx := b.Radius / max(dist, 1e-9) * r.scale
 			pi.RadPx = radPx
 			if radPx < 1.5 {
 				irr, L := starIrradiance(star, b.Pos)
@@ -363,7 +363,7 @@ func (r *Renderer) drawBodies() {
 				m := -26.74 - 2.5*math.Log10(0.4*phase*math.Pow(b.Radius/dist, 2)*irr+1e-30)
 				pi.Mag = m
 				if front {
-					r.point(c, starMagIntensity(m)*math.Max(r.StarDim, 0.02), RGB(1, 0.97, 0.92), z)
+					r.point(c, starMagIntensity(m)*max(r.StarDim, 0.02), RGB(1, 0.97, 0.92), z)
 				}
 			} else {
 				r.Meshes = append(r.Meshes, MeshInst{M: b.Mesh, Pos: c, Q: b.Q, Scale: 0.001, Lit: r.sunVisibility(b.Pos)})
@@ -383,7 +383,7 @@ func (r *Renderer) drawBodies() {
 			bound += b.Atmo.H
 		}
 		if b.Ring != nil {
-			bound = math.Max(bound, b.Ring.Outer)
+			bound = max(bound, b.Ring.Outer)
 		}
 		if b.Kind == KStar {
 			bound = R * 1.02
@@ -393,7 +393,7 @@ func (r *Renderer) drawBodies() {
 			var m float64
 			var col Col
 			if b.Kind == KStar {
-				m = b.AbsMag + 5*math.Log10(math.Max(dist/LY/3.26156, 1e-12)) - 5
+				m = b.AbsMag + 5*math.Log10(max(dist/LY/3.26156, 1e-12)) - 5
 				col = Blackbody(b.Temp)
 			} else {
 				irr, L := starIrradiance(star, b.Pos)
@@ -402,7 +402,7 @@ func (r *Renderer) drawBodies() {
 				m = -26.74 - 2.5*math.Log10(b.Albedo*phase*math.Pow(R/dist, 2)*irr+1e-30)
 				smp := surfaceSample(b, V(1, 0, 0), 1, r.T, 1)
 				col = smp.Albedo
-				mx := math.Max(float64(col.R), math.Max(float64(col.G), float64(col.B)))
+				mx := max(float64(col.R), max(float64(col.G), float64(col.B)))
 				if mx > 0 {
 					col = col.Mul(1 / mx)
 				}
@@ -411,7 +411,7 @@ func (r *Renderer) drawBodies() {
 			pi.Mag = m
 			r.Proj[b] = pi
 			if front {
-				r.point(c, starMagIntensity(m)*math.Max(r.StarDim, 0.02), col, z)
+				r.point(c, starMagIntensity(m)*max(r.StarDim, 0.02), col, z)
 			}
 			continue
 		}
@@ -431,7 +431,7 @@ func (r *Renderer) drawBodies() {
 			}
 			rp := math.Tan(boundAng)*r.scale*1.15 + 2
 			// account for projection stretch off-axis
-			stretch := 1 / math.Max(cosA*cosA, 0.2)
+			stretch := 1 / max(cosA*cosA, 0.2)
 			rp *= stretch
 			bc.bbox = [4]int{int(x - rp), int(y - rp/r.Aspect), int(x + rp + 1), int(y + rp/r.Aspect + 1)}
 		} else {
@@ -501,7 +501,7 @@ func (r *Renderer) makeCtx(b *Body, c Vec3, dist float64) *bodyCtx {
 				agl -= g.height(x, y, 4)
 			}
 		}
-		minS := math.Max(agl, 1) * r.pixAng
+		minS := max(agl, 1) * r.pixAng
 		if terrainSync {
 			earthTerrain.settle(key, minS)
 		} else {
@@ -686,8 +686,8 @@ func (r *Renderer) traceAdaptive(bc *bodyCtx, x0, y0, x1, y1 int) {
 								lo[c] = min(lo[c], t[c])
 								hi[c] = max(hi[c], t[c])
 							}
-							dlo = math.Min(dlo, r.aDep[cs[i]])
-							dhi = math.Max(dhi, r.aDep[cs[i]])
+							dlo = min(dlo, r.aDep[cs[i]])
+							dhi = max(dhi, r.aDep[cs[i]])
 						}
 						if hi[0]-lo[0] > tol || hi[1]-lo[1] > tol || hi[2]-lo[2] > tol || dhi > dlo*1.05 {
 							ok = false
@@ -775,7 +775,7 @@ func (r *Renderer) shadePixel(bc *bodyCtx, b *Body, d Vec3, behind Col, behindDe
 			lim = tS0
 		}
 		if zf > 0 && !math.IsInf(behindDepth, 1) {
-			lim = math.Min(lim, behindDepth/zf)
+			lim = min(lim, behindDepth/zf)
 		}
 		tr := bc.terr.ray(oS, dS, bc.R, bc.k, r.pixAng)
 		if tt, ok := tr.march(0, lim); ok {
@@ -829,7 +829,7 @@ func (r *Renderer) shadePixel(bc *bodyCtx, b *Body, d Vec3, behind Col, behindDe
 					}
 					c := rc.MulC(bc.sunCol).Mul(shade * lit)
 					cosv := math.Abs(dS.Z) / dS.Len()
-					alpha := 1 - math.Pow(1-math.Min(dens, 0.97), 1/math.Max(cosv, 0.03))
+					alpha := 1 - math.Pow(1-min(dens, 0.97), 1/max(cosv, 0.03))
 					col = col.Lerp(c, alpha)
 					if !hitAny {
 						depth = tR * zf
@@ -852,7 +852,7 @@ func (r *Renderer) shadePixel(bc *bodyCtx, b *Body, d Vec3, behind Col, behindDe
 				cc, a := r.cloudShade(bc, b, pc, tc, oS.Len() < bc.Rc)
 				col = col.Lerp(cc, a)
 				if a > 0.5 {
-					depth = math.Min(depth, tc*zf)
+					depth = min(depth, tc*zf)
 					hitAny = true
 				}
 			}
@@ -937,7 +937,7 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 			}
 		}
 	} else if hasBump(b.Surf) && fp < 0.08 {
-		e := math.Max(fp*0.75, 2e-7)
+		e := max(fp*0.75, 2e-7)
 		t1 := V(0, 0, 1).Cross(nL)
 		if t1.Len2() < 1e-12 {
 			t1 = V(1, 0, 0)
@@ -956,7 +956,7 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 		n = b.LocalToWorld(nl2)
 	}
 	ndl := n.Dot(L)
-	lit := math.Max(0, ndl) * smoothstep(-0.08, 0.06, ndlG)
+	lit := max(0, ndl) * smoothstep(-0.08, 0.06, ndlG)
 	direct := bc.sunCol
 	// light transmitted through the atmosphere to the ground
 	if bc.atmo != nil {
@@ -978,13 +978,13 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 				rr := math.Hypot(q.X, q.Y)
 				if rr > b.Ring.Inner && rr < b.Ring.Outer {
 					dens, _ := saturnRing(rr)
-					shadow *= 1 - 0.85*math.Min(dens, 1)
+					shadow *= 1 - 0.85*min(dens, 1)
 				}
 			}
 		}
 	}
 	if bc.clouds && b.Surf == SEarth && lit > 0 && fp < 0.05 {
-		cd := cloudDensity(b, nL, math.Max(fp*6, 1e-3), r.T)
+		cd := cloudDensity(b, nL, max(fp*6, 1e-3), r.T)
 		shadow *= 1 - 0.55*cd
 	}
 	light := direct.Mul(lit * shadow)
@@ -992,7 +992,7 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 	// ambient / skylight
 	amb := 0.0015 * r.Exposure
 	if bc.atmo != nil {
-		sky := bc.sunCol.MulC(RGB(0.8, 0.9, 1.1)).Mul(0.12 * smoothstep(-0.25, 0.3, ndlG) * math.Max(shadow, 0.5) * skyOcc)
+		sky := bc.sunCol.MulC(RGB(0.8, 0.9, 1.1)).Mul(0.12 * smoothstep(-0.25, 0.3, ndlG) * max(shadow, 0.5) * skyOcc)
 		if skyOcc < 1 {
 			// mountains: open sky fills the shadows with blue light
 			sky = sky.Add(bc.sunCol.MulC(RGB(0.6, 0.8, 1.2)).Mul(0.1 * smoothstep(-0.2, 0.3, ndlG) * skyOcc))
@@ -1001,7 +1001,7 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 	}
 	col = col.Add(smp.Albedo.Mul(amb))
 	if bc.psCol != (Col{}) {
-		col = col.Add(smp.Albedo.MulC(bc.psCol).Mul(math.Max(0, n.Dot(bc.psDir))))
+		col = col.Add(smp.Albedo.MulC(bc.psCol).Mul(max(0, n.Dot(bc.psDir))))
 	}
 	if b.Surf == SEarth {
 		// faint moonlight / airglow so coastlines show on the night side
@@ -1010,8 +1010,8 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 	// water glint
 	if smp.Spec > 0.01 {
 		h := L.Sub(d).Norm()
-		nh := math.Max(0, n.Dot(h))
-		fres := 0.02 + 0.98*math.Pow(1-math.Max(0, -d.Dot(n)), 5)
+		nh := max(0, n.Dot(h))
+		fres := 0.02 + 0.98*math.Pow(1-max(0, -d.Dot(n)), 5)
 		s := smp.Spec * (math.Pow(nh, 400)*2.5 + math.Pow(nh, 40)*0.08) * (0.3 + fres)
 		col = col.Add(direct.Mul(s * shadow * smoothstep(0, 0.1, ndlG)))
 	}
@@ -1021,7 +1021,7 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 		k := smp.Lights * night * 0.35 * math.Sqrt(clamp(r.Exposure, 0.5, 4))
 		col = col.Add(RGB(1.0, 0.68, 0.34).Mul(k))
 	}
-	col = col.Add(smp.Emit.Mul(math.Max(1, math.Sqrt(r.Exposure))))
+	col = col.Add(smp.Emit.Mul(max(1, math.Sqrt(r.Exposure))))
 	// clouds over the surface
 	if bc.clouds {
 		if t0, _, ok := sphereHit(oS, dS, bc.Rc); ok && t0 > 0 && t0 < t {
@@ -1149,7 +1149,7 @@ func getODTable(a *Atmos, R, Ra float64) *odTable {
 		lastLit := -1
 		for j := odNM - 1; j >= 0; j-- { // from the zenith down
 			mu := -1 + 2*float64(j)/float64(odNM-1)
-			l := V(math.Sqrt(math.Max(0, 1-mu*mu)), 0, mu)
+			l := V(math.Sqrt(max(0, 1-mu*mu)), 0, mu)
 			odR, odM, sh := lightDepthRaw(a, R, Ra, p, l, 24)
 			e := &t.v[i*odNM+j]
 			if sh {
@@ -1290,7 +1290,7 @@ func (r *Renderer) eclipse(bc *bodyCtx, pS Vec3, nG Vec3) float64 {
 				f = (ao * ao) / (as * as)
 			}
 		} else {
-			full := math.Min(1, (ao*ao)/(as*as))
+			full := min(1, (ao*ao)/(as*as))
 			f = full * (ao + as - s) / (ao + as - math.Abs(ao-as))
 		}
 		vis *= 1 - f
@@ -1394,10 +1394,10 @@ func (r *Renderer) drawGlare() {
 						continue
 					}
 					a := math.Acos(clamp(cosA, -1, 1))
-					aa := math.Max(a, g.ang)
-					k := math.Pow(math.Max(g.ang, 0.0005)/aa, 1.6) * 1.5
+					aa := max(a, g.ang)
+					k := math.Pow(max(g.ang, 0.0005)/aa, 1.6) * 1.5
 					k += 0.02 * math.Exp(-a*6)
-					r.FB[idx] = r.FB[idx].Add(g.col.Mul(k * math.Min(g.inten, 30) * 0.6))
+					r.FB[idx] = r.FB[idx].Add(g.col.Mul(k * min(g.inten, 30) * 0.6))
 				}
 			}
 		}

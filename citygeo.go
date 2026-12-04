@@ -52,13 +52,13 @@ func lotParts(kind uint8, x0, y0, x1, y1, ht float64, ls uint32, tower bool, ps 
 		k := pBox
 		ch := 0.0
 		if r(3) < 0.5 {
-			k, ch = pChamfer, math.Min(w, d)*0.18
+			k, ch = pChamfer, min(w, d)*0.18
 		}
 		h1, h2 := ht*(0.5+0.1*r(5)), ht*(0.8+0.08*r(7))
 		ps.add(gPart{kind: k, x0: x0, y0: y0, x1: x1, y1: y1, z1: h1, ch: ch})
-		i2 := math.Min(w, d) * 0.1
+		i2 := min(w, d) * 0.1
 		ps.add(gPart{kind: k, x0: x0 + i2, y0: y0 + i2, x1: x1 - i2, y1: y1 - i2, z0: h1, z1: h2, ch: ch * 0.8})
-		i3 := math.Min(w, d) * 0.22
+		i3 := min(w, d) * 0.22
 		ps.add(gPart{kind: k, x0: x0 + i3, y0: y0 + i3, x1: x1 - i3, y1: y1 - i3, z0: h2, z1: ht, ch: ch * 0.6})
 		cx, cy := (x0+x1)/2, (y0+y1)/2
 		ps.add(gPart{kind: pRoofUnit, x0: cx - 4, y0: cy - 3, x1: cx + 4, y1: cy + 3, z0: ht, z1: ht + 4})
@@ -79,7 +79,7 @@ func lotParts(kind uint8, x0, y0, x1, y1, ht float64, ls uint32, tower bool, ps 
 			if w > d {
 				k = pGableX
 			}
-			ps.add(gPart{kind: k, x0: x0, y0: y0, x1: x1, y1: y1, z1: ht, rh: math.Min(w, d) * 0.32, tile: uint8(1 + (ls>>17)%2)})
+			ps.add(gPart{kind: k, x0: x0, y0: y0, x1: x1, y1: y1, z1: ht, rh: min(w, d) * 0.32, tile: uint8(1 + (ls>>17)%2)})
 			return
 		} else {
 			ps.add(gPart{x0: x0, y0: y0, x1: x1, y1: y1, z1: ht})
@@ -117,7 +117,7 @@ func lotParts(kind uint8, x0, y0, x1, y1, ht float64, ls uint32, tower bool, ps 
 			if w > d {
 				k = pGableX
 			}
-			ps.add(gPart{kind: k, x0: x0, y0: y0, x1: x1, y1: y1, z1: ht, rh: math.Min(w, d) * 0.1, tile: 3})
+			ps.add(gPart{kind: k, x0: x0, y0: y0, x1: x1, y1: y1, z1: ht, rh: min(w, d) * 0.1, tile: 3})
 		} else {
 			ps.add(gPart{x0: x0, y0: y0, x1: x1, y1: y1, z1: ht})
 			for k := 0; k < 3; k++ {
@@ -324,7 +324,7 @@ func (gc *groundCtx) shadeBuilding(h *gHit, d Vec3, fpm, night float64, nX, nY V
 			roof = RGB(0.42, 0.42, 0.43)
 		}
 		alb = roof.Mul(0.9 + 0.2*Noise3(h.X*0.7, h.Y*0.7, 1))
-		e := math.Min(math.Min(h.X-h.x0, h.x1-h.X), math.Min(h.Y-h.y0, h.y1-h.Y))
+		e := min(min(h.X-h.x0, h.x1-h.X), min(h.Y-h.y0, h.y1-h.Y))
 		if e < 0.45 && fpm < 2 {
 			alb = RGB(0.48, 0.46, 0.43)
 		} else if e < 1.0 && fpm < 2 {

@@ -265,7 +265,7 @@ func (s *Ship) burnFuel(a, h float64, boost bool) {
 	}
 	F := s.MassT() * 1000 * a * 1000 // N
 	mdot := F / (y.IspNow(boost) * g0)
-	y.H2 = math.Max(0, y.H2-mdot*h)
+	y.H2 = max(0, y.H2-mdot*h)
 	y.flowAcc += mdot * h
 }
 
@@ -277,7 +277,7 @@ func (s *Ship) updateSystems(g *Game, dt, simDt float64) {
 	sc := y.Spec.Scale
 	// effective integration step: thermal/electrical states settle quickly, so
 	// clamp huge time-warp steps
-	h := math.Min(simDt, 2)
+	h := min(simDt, 2)
 	if h <= 0 {
 		h = 0
 	}
@@ -289,8 +289,8 @@ func (s *Ship) updateSystems(g *Game, dt, simDt float64) {
 
 	// ---- activity
 	thr := s.Thrust
-	main := math.Max(0, thr.Y)
-	rcs := (math.Abs(thr.X) + math.Abs(thr.Z) + math.Max(0, -thr.Y) + s.RotCmd.Len()*0.6) / 2
+	main := max(0, thr.Y)
+	rcs := (math.Abs(thr.X) + math.Abs(thr.Z) + max(0, -thr.Y) + s.RotCmd.Len()*0.6) / 2
 	y.mainLoad += (main - y.mainLoad) * (1 - math.Exp(-dt/0.3))
 	y.rcsLoad += (rcs - y.rcsLoad) * (1 - math.Exp(-dt/0.2))
 	qd := 0.0
@@ -341,21 +341,21 @@ func (s *Ship) updateSystems(g *Game, dt, simDt float64) {
 	case 1:
 		want = total
 		if y.BattOn && y.Batt < y.Spec.BattMWh*0.98 {
-			want += math.Min(y.Spec.BattMW*0.5, (y.Spec.BattMWh-y.Batt)*3600/30)
+			want += min(y.Spec.BattMW*0.5, (y.Spec.BattMWh-y.Batt)*3600/30)
 		}
-		want = math.Min(want, y.Spec.ReactorMW)
+		want = min(want, y.Spec.ReactorMW)
 	case 2:
 		want = y.ReactorSet * y.Spec.ReactorMW
 	}
-	want = math.Min(want, y.ReactorMax)
+	want = min(want, y.ReactorMax)
 	ramp := y.Spec.ReactorMW * 0.12 * h // 12% per second
 	if y.ReactorOut < want {
-		y.ReactorOut = math.Min(want, y.ReactorOut+ramp)
+		y.ReactorOut = min(want, y.ReactorOut+ramp)
 	} else {
-		y.ReactorOut = math.Max(want, y.ReactorOut-ramp*2)
+		y.ReactorOut = max(want, y.ReactorOut-ramp*2)
 	}
 	if y.ReactorMode == 0 {
-		y.ReactorOut = math.Max(0, y.ReactorOut-ramp*3)
+		y.ReactorOut = max(0, y.ReactorOut-ramp*3)
 	}
 
 	// ---- battery buffers the difference
@@ -364,12 +364,12 @@ func (s *Ship) updateSystems(g *Game, dt, simDt float64) {
 	y.BattFlow = 0
 	if y.BattOn {
 		if surplus > 0 {
-			ch := math.Min(surplus, y.Spec.BattMW)
-			ch = math.Min(ch, (y.Spec.BattMWh-y.Batt)*3600/math.Max(h, 1e-3))
-			y.BattFlow = math.Max(ch, 0)
+			ch := min(surplus, y.Spec.BattMW)
+			ch = min(ch, (y.Spec.BattMWh-y.Batt)*3600/max(h, 1e-3))
+			y.BattFlow = max(ch, 0)
 		} else if y.Batt > 0 {
-			dis := math.Min(-surplus, y.Spec.BattMW)
-			dis = math.Min(dis, y.Batt*3600/math.Max(h, 1e-3))
+			dis := min(-surplus, y.Spec.BattMW)
+			dis = min(dis, y.Batt*3600/max(h, 1e-3))
 			y.BattFlow = -dis
 			avail += dis
 		}
@@ -400,9 +400,9 @@ func (s *Ship) updateSystems(g *Game, dt, simDt float64) {
 			}
 			c.Supply = c.Demand * f
 		}
-		left = math.Max(0, left-need*f)
+		left = max(0, left-need*f)
 	}
-	y.Gen = y.ReactorOut + math.Max(0, -y.BattFlow)
+	y.Gen = y.ReactorOut + max(0, -y.BattFlow)
 	y.Use = 0
 	for i := range y.Cons {
 		y.Use += y.Cons[i].Supply
@@ -425,9 +425,9 @@ func (s *Ship) updateSystems(g *Game, dt, simDt float64) {
 	st := s.Sys.Star
 	dAU := s.Pos().Sub(st.Pos).Len() / AU
 	lum := math.Pow(10, -0.4*(st.AbsMag-4.83))
-	sunT := 278 * math.Pow(lum, 0.25) / math.Sqrt(math.Max(dAU, 0.003))
+	sunT := 278 * math.Pow(lum, 0.25) / math.Sqrt(max(dAU, 0.003))
 	sunT *= 0.15 + 0.85*s.sunlit(g)
-	sunT = math.Max(sunT, 40)
+	sunT = max(sunT, 40)
 	if s.Ref.Atmo != nil && s.Ref.Kind != KStar && s.Altitude() < s.Ref.Atmo.H*0.5 {
 		sunT = mix(sunT, 288, 0.8) // conduction with the air
 		if s.Ref.Surf == SVenus {
@@ -470,23 +470,23 @@ func (s *Ship) updateSystems(g *Game, dt, simDt float64) {
 		o := 0.0
 		switch t.Name {
 		case "RETRO-L", "RETRO-R":
-			o = math.Max(0, -ty)
+			o = max(0, -ty)
 		case "PORT-FWD":
-			o = math.Max(0, tx) + math.Max(0, rc.Z)*0.6
+			o = max(0, tx) + max(0, rc.Z)*0.6
 		case "PORT-AFT":
-			o = math.Max(0, tx) + math.Max(0, -rc.Z)*0.6
+			o = max(0, tx) + max(0, -rc.Z)*0.6
 		case "STBD-FWD":
-			o = math.Max(0, -tx) + math.Max(0, -rc.Z)*0.6
+			o = max(0, -tx) + max(0, -rc.Z)*0.6
 		case "STBD-AFT":
-			o = math.Max(0, -tx) + math.Max(0, rc.Z)*0.6
+			o = max(0, -tx) + max(0, rc.Z)*0.6
 		case "VENT-FWD":
-			o = math.Max(0, tz) + math.Max(0, rc.X)*0.6 + math.Abs(rc.Y)*0.25
+			o = max(0, tz) + max(0, rc.X)*0.6 + math.Abs(rc.Y)*0.25
 		case "VENT-AFT":
-			o = math.Max(0, tz) + math.Max(0, -rc.X)*0.6 + math.Abs(rc.Y)*0.25
+			o = max(0, tz) + max(0, -rc.X)*0.6 + math.Abs(rc.Y)*0.25
 		case "DORS-FWD":
-			o = math.Max(0, -tz) + math.Max(0, -rc.X)*0.6 + math.Abs(rc.Y)*0.25
+			o = max(0, -tz) + max(0, -rc.X)*0.6 + math.Abs(rc.Y)*0.25
 		case "DORS-AFT":
-			o = math.Max(0, -tz) + math.Max(0, rc.X)*0.6 + math.Abs(rc.Y)*0.25
+			o = max(0, -tz) + max(0, rc.X)*0.6 + math.Abs(rc.Y)*0.25
 		default:
 			if t.Main {
 				o = main
@@ -735,7 +735,7 @@ func (s *Ship) applyHold(g *Game, dt float64) (Vec3, bool) {
 	}
 	axis = axis.Norm()
 	// body rates: X pitch, Y roll, Z yaw (matching AngVel)
-	rate := math.Min(ang*2.2, 1) // proportional, saturating
+	rate := min(ang*2.2, 1) // proportional, saturating
 	w := axis.Mul(rate)
 	w = Vec3{clamp(w.X*maxR.X, -maxR.X, maxR.X), clamp(w.Y*maxR.Y, -maxR.Y, maxR.Y), clamp(w.Z*maxR.Z, -maxR.Z, maxR.Z)}
 	_ = dt

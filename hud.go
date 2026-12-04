@@ -374,12 +374,12 @@ func (g *Game) drawTargetMarker() {
 	if ok && x >= 0 && y >= 0 && x < float64(r.W) && y < float64(r.H) {
 		rad := 0.0
 		if t.Kind != KCity && t.Radius > 0 {
-			rad = math.Tan(math.Asin(clamp(t.Radius/math.Max(dist, 1e-9), 0, 1))) * r.scale
+			rad = math.Tan(math.Asin(clamp(t.Radius/max(dist, 1e-9), 0, 1))) * r.scale
 		}
 		cx, cy := g.toCell(x, y)
 		radC := rad * float64(W) / float64(r.W) // radius in cells
-		hr := int(math.Max(2, radC+1))
-		vr := int(math.Max(1, (radC+1)/cellAspect))
+		hr := int(max(2, radC+1))
+		vr := int(max(1, (radC+1)/cellAspect))
 		if hr > W/2 {
 			// target fills the screen: just label it
 			ov.Text(cx-len([]rune(label))/2, cy+2, label, cTarget)
@@ -456,7 +456,7 @@ func (g *Game) drawPanels() {
 	ys := s.Subs
 	relTo := fmt.Sprintf("%s rel. %s", fmtSpeed(s.RelVel.Len()), s.Ref.Name)
 	if s.Heat > 0.15 {
-		relTo = fmt.Sprintf("RE-ENTRY HEAT %3.0f%%", math.Min(s.Heat, 1)*100)
+		relTo = fmt.Sprintf("RE-ENTRY HEAT %3.0f%%", min(s.Heat, 1)*100)
 	}
 	lines := []string{
 		fmt.Sprintf("%s  ·  %s", strings.ToUpper(s.Spec.Name), s.Spec.Class),
@@ -574,11 +574,11 @@ func (g *Game) drawPanels() {
 		jump := tg.Sys != s.Sys
 		var eta float64
 		if s.QS == QTravel && s.QTarget == tg {
-			eta = (d - s.QOffset) / math.Max(s.QV, 1)
+			eta = (d - s.QOffset) / max(s.QV, 1)
 			if s.QJump {
-				eta = (d - s.QOffset) / math.Max(s.QV, 1)
+				eta = (d - s.QOffset) / max(s.QV, 1)
 			}
-			tl2 = append(tl2, fmt.Sprintf("ETA %s  @ %s", fmtDur(eta/math.Max(g.Warp(), 1)), fmtSpeed(s.QV)))
+			tl2 = append(tl2, fmt.Sprintf("ETA %s  @ %s", fmtDur(eta/max(g.Warp(), 1)), fmtSpeed(s.QV)))
 		} else if jump {
 			cost := fuelCost(s, d, true)
 			tl2 = append(tl2, fmt.Sprintf("FOLD JUMP  fuel %.0f%%  light takes %s", cost, fmtDur(d/CLight)))
@@ -607,7 +607,7 @@ func (g *Game) drawPanels() {
 	}
 	if s.QS == QTravel {
 		rem := g.targetPos(s.QTarget, s).Sub(s.Pos()).Len() - s.QOffset
-		prog := 1 - rem/math.Max(s.QDist0, 1)
+		prog := 1 - rem/max(s.QDist0, 1)
 		txt := fmt.Sprintf(" %s → %s  %s  %s ", map[bool]string{true: "FOLD", false: "QT"}[s.QJump], s.QTarget.Name, bar(prog, 20), fmtSpeed(s.QV))
 		x := W/2 - len([]rune(txt))/2
 		g.Ov.Fill(x, H/2+3, x+len([]rune(txt)), H/2+4, cPanel)

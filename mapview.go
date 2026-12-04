@@ -57,12 +57,12 @@ func (g *Game) renderMap() {
 	maxR := 0.0
 	for _, b := range sys.Bodies {
 		if b.Parent == sys.Star && (b.Kind == KPlanet || b.Kind == KDwarf) {
-			maxR = math.Max(maxR, b.Pos.Sub(sys.Star.Pos).Len())
+			maxR = max(maxR, b.Pos.Sub(sys.Star.Pos).Len())
 		}
 	}
 	span := 80 * AU
 	if maxR > 0 {
-		span = math.Max(maxR*2.6, 0.05*AU)
+		span = max(maxR*2.6, 0.05*AU)
 	}
 	kpp := span / float64(r.W) * g.MapZoom
 	cx, cy := float64(r.W)/2, float64(r.H)/2
@@ -115,19 +115,19 @@ func (g *Game) renderMap() {
 			continue
 		}
 		x, y := proj(b.Pos)
-		rp := math.Max(0.6, b.Radius/kpp)
+		rp := max(0.6, b.Radius/kpp)
 		var col Col
 		switch b.Kind {
 		case KStar:
 			col = Blackbody(b.Temp).Mul(3)
-			rp = math.Max(rp, 1.5)
+			rp = max(rp, 1.5)
 		case KStation:
 			col = RGB(1, 0.6, 0.2)
 		default:
 			sm := surfaceSample(b, V(1, 0, 0), 1, g.SimT, 1)
 			col = sm.Albedo.Mul(1.2).Lerp(RGB(1, 1, 1), 0.2)
 			if b.Kind == KPlanet || b.Kind == KDwarf {
-				rp = math.Max(rp, 1.2)
+				rp = max(rp, 1.2)
 			}
 		}
 		r.disc(x, y, rp, col)
@@ -213,7 +213,7 @@ func (g *Game) drawMapLabels() {
 
 func (r *Renderer) line(x0, y0, x1, y1 float64, c Col) {
 	dx, dy := x1-x0, y1-y0
-	n := int(math.Max(math.Abs(dx), math.Abs(dy))) + 1
+	n := int(max(math.Abs(dx), math.Abs(dy))) + 1
 	if n > 4000 {
 		return
 	}
@@ -234,7 +234,7 @@ func (r *Renderer) disc(x, y, rad float64, c Col) {
 				continue
 			}
 			dx := (float64(px) + 0.5 - x) / rad
-			dy := (float64(py) + 0.5 - y) / math.Max(ry, 0.5)
+			dy := (float64(py) + 0.5 - y) / max(ry, 0.5)
 			if dx*dx+dy*dy <= 1.0 {
 				r.FB[py*r.W+px] = c
 			}

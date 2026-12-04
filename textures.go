@@ -216,15 +216,15 @@ func buildNightLights(W, H int) *TexF {
 	minR := 180.0 / float64(H) * kmPerDeg * 0.7
 	for _, c := range Cities {
 		r := 9 * math.Sqrt(c.Pop)
-		splat(c.Lat, c.Lon, math.Max(r, minR), 1.4)
+		splat(c.Lat, c.Lon, max(r, minR), 1.4)
 		// satellite towns
 		n := int(10 * math.Pow(c.Pop, 0.7))
 		for i := 0; i < n; i++ {
 			ang := rnd() * 2 * math.Pi
 			dist := r * (1 + 5*math.Pow(rnd(), 1.5))
 			la := c.Lat + dist*math.Sin(ang)/kmPerDeg
-			lo := c.Lon + dist*math.Cos(ang)/(kmPerDeg*math.Max(0.1, math.Cos(c.Lat*deg)))
-			splat(la, lo, math.Max(minR, 3+6*rnd()), 0.35+0.4*rnd())
+			lo := c.Lon + dist*math.Cos(ang)/(kmPerDeg*max(0.1, math.Cos(c.Lat*deg)))
+			splat(la, lo, max(minR, 3+6*rnd()), 0.35+0.4*rnd())
 		}
 		// regional scatter (towns, highways)
 		n = int(60 * math.Pow(c.Pop, 0.6))
@@ -232,7 +232,7 @@ func buildNightLights(W, H int) *TexF {
 			ang := rnd() * 2 * math.Pi
 			dist := r + 700*math.Pow(rnd(), 1.8)
 			la := c.Lat + dist*math.Sin(ang)/kmPerDeg
-			lo := c.Lon + dist*math.Cos(ang)/(kmPerDeg*math.Max(0.1, math.Cos(c.Lat*deg)))
+			lo := c.Lon + dist*math.Cos(ang)/(kmPerDeg*max(0.1, math.Cos(c.Lat*deg)))
 			splat(la, lo, minR, 0.08+0.2*rnd()*rnd())
 		}
 	}

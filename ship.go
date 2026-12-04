@@ -217,7 +217,7 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 		}
 	}
 	// without RCS the reaction wheels still turn the ship, slowly
-	tgt = tgt.Mul(math.Max(s.Subs.RCSFactor, 0.3))
+	tgt = tgt.Mul(max(s.Subs.RCSFactor, 0.3))
 	k := 1 - math.Exp(-dt/0.18)
 	s.RotCmd = Vec3{
 		clamp((tgt.X-s.AngVel.X)/(sp.Pitch*deg)*3, -1, 1),
@@ -234,10 +234,10 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 	}
 
 	if in.ThrUp {
-		s.Throttle = math.Min(1, s.Throttle+dt*0.7)
+		s.Throttle = min(1, s.Throttle+dt*0.7)
 	}
 	if in.ThrDown {
-		s.Throttle = math.Max(-0.35, s.Throttle-dt*0.7)
+		s.Throttle = max(-0.35, s.Throttle-dt*0.7)
 	}
 	if in.Brake {
 		s.Throttle = 0
@@ -321,14 +321,14 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 		if ref.Atmo != nil && ref.Kind != KStar {
 			alt := r - ref.Radius
 			if alt < ref.Atmo.H*1.2 {
-				dens = math.Exp(-math.Max(alt, 0)/ref.Atmo.HR) * atmoDensityScale(ref)
+				dens = math.Exp(-max(alt, 0)/ref.Atmo.HR) * atmoDensityScale(ref)
 				va := s.RelVel.Sub(s.airVel())
 				sp := va.Len()
 				drag = va.Mul(-0.109 * dens * sp)
 				if l := drag.Len(); l*h > sp*0.9 && l > 0 {
 					drag = drag.Mul(sp * 0.9 / (h * l))
 				}
-				heat = math.Max(heat, dens/atmoDensityScale(ref)*sp*sp*sp/0.4)
+				heat = max(heat, dens/atmoDensityScale(ref)*sp*sp*sp/0.4)
 			}
 		}
 		if s.Coupled {
@@ -348,7 +348,7 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 			local := Vec3{in.StrafeX * vmax * 0.6, s.Throttle * vmax, in.StrafeZ * vmax * 0.6}
 			target := s.frameVel().Add(s.Q.Rotate(local))
 			err := target.Sub(s.RelVel)
-			tau := math.Max(0.4, h)
+			tau := max(0.4, h)
 			// the rest frame itself free-falls in space, so only hover against gravity
 			want := err.Mul(1 / tau).Sub(grav.Mul(s.hoverBlend()))
 			wb := Vec3{want.Dot(s.Q.Right()), want.Dot(s.Q.Fwd()), want.Dot(s.Q.Up())}
@@ -397,8 +397,8 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 			if s.Fuel < 99 || y.H2 < y.Spec.H2Cap*0.99 {
 				s.refuelling = true
 			}
-			s.Fuel = math.Min(100, s.Fuel+dt*25)
-			y.H2 = math.Min(y.Spec.H2Cap, y.H2+y.Spec.H2Cap*0.25*dt)
+			s.Fuel = min(100, s.Fuel+dt*25)
+			y.H2 = min(y.Spec.H2Cap, y.H2+y.Spec.H2Cap*0.25*dt)
 			if s.Fuel >= 100 && y.H2 >= y.Spec.H2Cap && s.refuelling {
 				s.refuelling = false
 				g.Msg("Refuelled at " + b.Name)
@@ -408,7 +408,7 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 	}
 	st := s.Sys.Star
 	if d := s.Pos().Sub(st.Pos).Len(); d < st.Radius*25 && s.Fuel < 100 {
-		s.Fuel = math.Min(100, s.Fuel+dt*2*(st.Radius*25/d))
+		s.Fuel = min(100, s.Fuel+dt*2*(st.Radius*25/d))
 	}
 }
 
@@ -478,8 +478,8 @@ func (s *Ship) checkGround(g *Game) bool {
 	s.Throttle = 0
 	s.LastImpact = impact
 	if impact > 25 {
-		dmg := math.Min(100, (impact-25)*0.8)
-		s.Hull = math.Max(0, s.Hull-dmg)
+		dmg := min(100, (impact-25)*0.8)
+		s.Hull = max(0, s.Hull-dmg)
 		g.Msg(fmt.Sprintf("Hard landing on %s at %.0f m/s! Hull %.0f%%", b.Name, impact, s.Hull))
 	} else {
 		g.Msg(fmt.Sprintf("Touchdown on %s (%.1f m/s)", b.Name, impact))
@@ -551,9 +551,9 @@ func (s *Ship) arrivalOffset(t *Body) float64 {
 		return t.Radius * 8
 	}
 	R := t.Radius
-	off := R + math.Max(R*0.6, 300)
+	off := R + max(R*0.6, 300)
 	if t.Ring != nil {
-		off = math.Max(off, t.Ring.Outer*1.6)
+		off = max(off, t.Ring.Outer*1.6)
 	}
 	return off
 }
@@ -613,13 +613,13 @@ func (s *Ship) alignTo(g *Game, dt float64) {
 	}
 	want := QLookAt(dir, s.Q.Up())
 	ang := math.Acos(clamp(dir.Norm().Dot(s.Q.Fwd()), -1, 1))
-	rate := math.Max(s.Spec.Yaw, s.Spec.Pitch) * deg * 1.2
+	rate := max(s.Spec.Yaw, s.Spec.Pitch) * deg * 1.2
 	if s.QS == QTravel {
 		rate *= 4
 	}
 	f := 1.0
 	if ang > 1e-6 {
-		f = math.Min(1, rate*dt/ang)
+		f = min(1, rate*dt/ang)
 	}
 	s.Q = QSlerp(s.Q, want, f).Norm()
 	s.AngVel = Vec3{}
@@ -708,7 +708,7 @@ func (s *Ship) beginTravel(g *Game) {
 	s.QDist0 = dist
 	s.QV = 0
 	if s.QJump {
-		s.QVmax = math.Max(dist/18, s.Spec.QSpeed*CLight)
+		s.QVmax = max(dist/18, s.Spec.QSpeed*CLight)
 	} else {
 		s.QVmax = s.Spec.QSpeed * CLight * s.Subs.QSpeedSet
 	}
@@ -727,8 +727,8 @@ func (s *Ship) travel(g *Game, simDt float64) {
 	d := dest.Sub(p)
 	rem := d.Len()
 	acc := s.QVmax / 3
-	v := math.Min(s.QV+acc*simDt, s.QVmax)
-	v = math.Min(v, math.Sqrt(2*acc*rem)+0.5)
+	v := min(s.QV+acc*simDt, s.QVmax)
+	v = min(v, math.Sqrt(2*acc*rem)+0.5)
 	s.QV = v
 	step := v * simDt
 	if step >= rem || rem < 0.5 {
@@ -797,7 +797,7 @@ func (s *Ship) sunlitArrival(g *Game) Vec3 {
 		clearR = t.Radius + t.Atmo.H
 	}
 	for _, a := range []float64{55, 40, 25, 10, 0} {
-		r := math.Min(ang, a*deg)
+		r := min(ang, a*deg)
 		d := QAxisAngle(axis, r).Rotate(dir)
 		dest := tp.Add(d.Mul(s.QOffset))
 		if segDist(p, dest, tp) > clearR {

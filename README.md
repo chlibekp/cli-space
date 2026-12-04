@@ -24,6 +24,14 @@ Moon is about 1.3 light-seconds away and Proxima Centauri is 4.24 light years.
 - **Earth** uses NASA Blue Marble imagery and a land/ocean mask. It has Rayleigh
   and Mie atmospheric scattering, sunsets, a moving cloud layer with cloud shadows,
   ocean sun glint, and night-side city lights.
+- **Real terrain**: Earth's land has relief from NOAA's ETOPO1 elevation model.
+  Below its ~7 km resolution, eroded ridged fractal detail adds peaks, ridges
+  and valleys down to a few metres, rugged where the real land is rugged (the
+  Alps, the Himalaya, the Andes) and gently rolling on the plains. Mountains
+  cast soft shadows. Forest climbs the lower slopes; above it are alpine
+  meadow, bare rock on steep faces, and snow above a snow line that follows
+  latitude. Cities stay level, the 3D city, woods and farms sit on the
+  ground, and your ship collides with the hills.
 - **About 180 real cities**, labelled at their real coordinates. From close up,
   city lights break up into towns, districts and arterial roads. You can quantum
   straight to any city.
@@ -290,6 +298,8 @@ for finer control. To jump straight in, run
 
 - Earth colour: NASA Blue Marble Next Generation, NASA Earth Observatory (public domain).
 - Land/ocean mask: GLOBE-derived mask from the `global-land-mask` package.
+- Elevation: ETOPO1 Global Relief Model, NOAA National Centers for
+  Environmental Information (public domain), averaged to 4 arc-minutes.
 - Planet positions: JPL "Approximate Positions of the Planets" Keplerian elements.
   Rotation: IAU WGCCRE reports.
 - Stars: positions, distances and magnitudes of bright and nearby stars from

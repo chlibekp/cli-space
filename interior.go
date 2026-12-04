@@ -338,8 +338,8 @@ func setAxis(v *Vec3, a int, x float64) {
 	}
 }
 
-func vmin(a, b Vec3) Vec3 { return Vec3{math.Min(a.X, b.X), math.Min(a.Y, b.Y), math.Min(a.Z, b.Z)} }
-func vmax(a, b Vec3) Vec3 { return Vec3{math.Max(a.X, b.X), math.Max(a.Y, b.Y), math.Max(a.Z, b.Z)} }
+func vmin(a, b Vec3) Vec3 { return Vec3{min(a.X, b.X), min(a.Y, b.Y), min(a.Z, b.Z)} }
+func vmax(a, b Vec3) Vec3 { return Vec3{max(a.X, b.X), max(a.Y, b.Y), max(a.Z, b.Z)} }
 
 // slab intersects a ray with an AABB; returns entry/exit distances.
 func slab(lo, hi, o, inv Vec3) (float64, float64) {
@@ -729,7 +729,7 @@ func (in *Interior) ambientOcclusion(p, n Vec3, seed uint32) float64 {
 		if !hit {
 			open++
 		} else {
-			open += math.Min(h.t/maxD, 1) * 0.7
+			open += min(h.t/maxD, 1) * 0.7
 		}
 	}
 	return open / nr
@@ -846,8 +846,8 @@ func (b *IBox) lmSample(f int8, lo, hi Vec3, p Vec3) (Col, bool) {
 	su := axisOf(hi, ua) - axisOf(lo, ua)
 	sv := axisOf(hi, va) - axisOf(lo, va)
 	nu, nv := lm.nu[f], lm.nv[f]
-	fu := (axisOf(p, ua)-axisOf(lo, ua))/math.Max(su, 1e-6)*float64(nu) - 0.5
-	fv := (axisOf(p, va)-axisOf(lo, va))/math.Max(sv, 1e-6)*float64(nv) - 0.5
+	fu := (axisOf(p, ua)-axisOf(lo, ua))/max(su, 1e-6)*float64(nu) - 0.5
+	fv := (axisOf(p, va)-axisOf(lo, va))/max(sv, 1e-6)*float64(nv) - 0.5
 	fu = clamp(fu, 0, float64(nu-1))
 	fv = clamp(fv, 0, float64(nv-1))
 	u0, v0 := int(fu), int(fv)

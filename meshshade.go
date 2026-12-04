@@ -132,10 +132,10 @@ func getShadow(m *Mesh, Lm Vec3) *shadowMap {
 			continue
 		}
 		a, b, c := proj(t.A), proj(t.B), proj(t.C)
-		minX := max(0, int(math.Floor(math.Min(a[0], math.Min(b[0], c[0])))))
-		maxX := min(S-1, int(math.Ceil(math.Max(a[0], math.Max(b[0], c[0])))))
-		minY := max(0, int(math.Floor(math.Min(a[1], math.Min(b[1], c[1])))))
-		maxY := min(S-1, int(math.Ceil(math.Max(a[1], math.Max(b[1], c[1])))))
+		minX := max(0, int(math.Floor(min(a[0], min(b[0], c[0])))))
+		maxX := min(S-1, int(math.Ceil(max(a[0], max(b[0], c[0])))))
+		minY := max(0, int(math.Floor(min(a[1], min(b[1], c[1])))))
+		maxY := min(S-1, int(math.Ceil(max(a[1], max(b[1], c[1])))))
 		area := (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0])
 		if math.Abs(area) < 1e-12 {
 			continue
@@ -169,7 +169,7 @@ func (sm *shadowMap) lit(p, n Vec3) float64 {
 	x := (p.Dot(sm.u)+sm.R)/sm.texel - 0.5
 	y := (p.Dot(sm.v)+sm.R)/sm.texel - 0.5
 	ndl := math.Abs(n.Dot(sm.L))
-	bias := sm.texel * (1.2 + 2.5*math.Sqrt(math.Max(0, 1-ndl*ndl))/math.Max(ndl, 0.2))
+	bias := sm.texel * (1.2 + 2.5*math.Sqrt(max(0, 1-ndl*ndl))/max(ndl, 0.2))
 	d := p.Dot(sm.L) + bias
 	ix, iy := int(math.Floor(x)), int(math.Floor(y))
 	s := 0.0
@@ -251,7 +251,7 @@ func (r *Renderer) meshContext(mi MeshInst) *meshCtx {
 	irr, L := starIrradiance(star, wpos)
 	c := &meshCtx{mi: mi, L: L, exposure: r.Exposure}
 	c.sun = Blackbody(star.Temp).Mul(irr * r.Exposure * mi.Lit)
-	c.amb = 0.02*math.Min(r.Exposure, 30) + 0.01
+	c.amb = 0.02*min(r.Exposure, 30) + 0.01
 	best := 0.0
 	for _, b := range r.Sys.Bodies {
 		if b.Kind == KStar || b.Kind == KStation || b.Kind == KCity || b.Radius < 100 {
@@ -269,7 +269,7 @@ func (r *Renderer) meshContext(mi MeshInst) *meshCtx {
 			if b.Name != "Earth" {
 				tint = RGB(0.75, 0.65, 0.5)
 			}
-			c.ps = tint.Mul(math.Min(sa, 1) * b.Albedo * bi * r.Exposure * phase * 0.8)
+			c.ps = tint.Mul(min(sa, 1) * b.Albedo * bi * r.Exposure * phase * 0.8)
 		}
 	}
 	if mi.Indoor {
@@ -282,9 +282,9 @@ func (r *Renderer) meshContext(mi MeshInst) *meshCtx {
 	c.Lm = qi.Rotate(c.L).Norm()
 	c.psM = qi.Rotate(c.psDir)
 	c.camM = qi.Rotate(mi.Pos.Neg()).Mul(1 / mi.Scale)
-	c.panel = math.Max(1.1, m.Radius/22)
+	c.panel = max(1.1, m.Radius/22)
 	// shadows only when the mesh is big enough on screen to show them
-	if px := m.Radius * mi.Scale / math.Max(dist, 1e-9) * r.scale; px > 12 && c.sun.Lum() > 0 {
+	if px := m.Radius * mi.Scale / max(dist, 1e-9) * r.scale; px > 12 && c.sun.Lum() > 0 {
 		c.sm = getShadow(m, c.Lm)
 	}
 	return c
@@ -346,10 +346,10 @@ func (r *Renderer) rasterG(in [3]gv, id, ti int32) bool {
 }
 
 func (r *Renderer) fillG(a, b, c [3]float64, va, vb, vc gv, id, ti int32) bool {
-	minX := int(math.Floor(math.Min(a[0], math.Min(b[0], c[0]))))
-	maxX := int(math.Ceil(math.Max(a[0], math.Max(b[0], c[0]))))
-	minY := int(math.Floor(math.Min(a[1], math.Min(b[1], c[1]))))
-	maxY := int(math.Ceil(math.Max(a[1], math.Max(b[1], c[1]))))
+	minX := int(math.Floor(min(a[0], min(b[0], c[0]))))
+	maxX := int(math.Ceil(max(a[0], max(b[0], c[0]))))
+	minY := int(math.Floor(min(a[1], min(b[1], c[1]))))
+	maxY := int(math.Ceil(max(a[1], max(b[1], c[1]))))
 	minX, minY = max(minX, 0), max(minY, 0)
 	maxX, maxY = min(maxX, r.W-1), min(maxY, r.H-1)
 	if minX > maxX || minY > maxY {
@@ -435,7 +435,7 @@ func (c *meshCtx) hull(p, n Vec3) (alb, rough, cav float64) {
 	rough = 0.35 + 0.3*hashf(h*2654435761)
 	// seam lines
 	lw := 0.022
-	e := math.Min(math.Min(fu, 1-fu)*pw/ph, math.Min(fv, 1-fv))
+	e := min(min(fu, 1-fu)*pw/ph, min(fv, 1-fv))
 	cav = 1
 	if e < lw {
 		cav = 0.45 + 0.55*e/lw
@@ -499,27 +499,27 @@ func (c *meshCtx) shade(t *Tri, p, n Vec3) Col {
 	if c.sm != nil && ndl > 0 {
 		shadow = c.sm.lit(p, n)
 	}
-	diff := math.Max(0, ndl) * shadow
+	diff := max(0, ndl) * shadow
 	// lift the terminator a little (soft wrap) so curved hulls read well
-	diff = diff*0.9 + 0.1*math.Max(0, (ndl+0.3)/1.3)*shadow
+	diff = diff*0.9 + 0.1*max(0, (ndl+0.3)/1.3)*shadow
 	albedo := base.Mul(alb * cav)
 	kd := 1 - metal
 	col := albedo.MulC(c.sun).Mul(diff * kd)
 	col = col.Add(albedo.Mul(c.amb * cav))
 	if c.ps.Lum() > 0 {
-		col = col.Add(albedo.MulC(c.ps).Mul(math.Max(0, n.Dot(c.psM)) * cav))
+		col = col.Add(albedo.MulC(c.ps).Mul(max(0, n.Dot(c.psM)) * cav))
 	}
 	// specular: normalised Blinn-Phong as a cheap GGX stand-in
 	H := c.Lm.Add(V).Norm()
-	nh := math.Max(0, n.Dot(H))
+	nh := max(0, n.Dot(H))
 	sp := 2 / (rough*rough*rough + 0.002)
-	nv := math.Max(0, n.Dot(V))
+	nv := max(0, n.Dot(V))
 	F0 := 0.04*(1-metal) + metal*0.6
 	fres := F0 + (1-F0)*math.Pow(1-nv, 5)
 	if t.Glass {
 		fres = 0.06 + 0.94*math.Pow(1-nv, 5)
 	}
-	spec := math.Pow(nh, sp) * (sp + 8) / 25 * fres * shadow * math.Max(0, ndl)
+	spec := math.Pow(nh, sp) * (sp + 8) / 25 * fres * shadow * max(0, ndl)
 	specCol := c.sun
 	if metal > 0 {
 		specCol = specCol.MulC(base.Mul(0.5).Add(RGB(0.5, 0.5, 0.5)))
@@ -527,15 +527,15 @@ func (c *meshCtx) shade(t *Tri, p, n Vec3) Col {
 	col = col.Add(specCol.Mul(spec * cav))
 	// environment: reflection of the nearby planet and faint starlight rim
 	R := n.Mul(2 * n.Dot(V)).Sub(V)
-	env := RGB(0.01, 0.012, 0.02).Mul(math.Min(c.exposure, 20))
+	env := RGB(0.01, 0.012, 0.02).Mul(min(c.exposure, 20))
 	if c.ps.Lum() > 0 {
-		k := math.Max(0, R.Dot(c.psM))
+		k := max(0, R.Dot(c.psM))
 		env = env.Add(c.ps.Mul(math.Pow(k, 1+6*rough) * 1.6))
 	}
 	gloss := (1 - rough) * (1 - rough)
 	col = col.Add(env.Mul(fres * (0.35 + 0.65*gloss) * cav))
 	if t.Glass {
-		col = col.Add(RGB(0.02, 0.05, 0.1).Mul(math.Min(c.exposure, 10)))
+		col = col.Add(RGB(0.02, 0.05, 0.1).Mul(min(c.exposure, 10)))
 	}
 	if t.Emit > 0 {
 		e := float64(t.Emit)
@@ -556,7 +556,7 @@ func (c *meshCtx) shade(t *Tri, p, n Vec3) Col {
 			}
 			col = col.Add(core.Mul(e * fall))
 		} else {
-			col = col.Add(t.Col.Mul(e * math.Max(1, math.Min(c.exposure, 5))))
+			col = col.Add(t.Col.Mul(e * max(1, min(c.exposure, 5))))
 		}
 	}
 	return col

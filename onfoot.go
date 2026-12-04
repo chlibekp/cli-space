@@ -124,7 +124,7 @@ func (g *Game) updateFoot(dt float64) {
 				fn()
 			}
 		} else {
-			f.Fade = math.Max(0, f.Fade-dt*2)
+			f.Fade = max(0, f.Fade-dt*2)
 		}
 	}
 	// look with the keyboard (mouse look arrives as events)
@@ -185,7 +185,7 @@ func (g *Game) updateFoot(dt float64) {
 			ct = 1
 		}
 	}
-	f.crouch += (ct - f.crouch) * math.Min(1, dt*10)
+	f.crouch += (ct - f.crouch) * min(1, dt*10)
 	fw := V(math.Sin(f.Yaw), math.Cos(f.Yaw), 0)
 	rt := V(math.Cos(f.Yaw), -math.Sin(f.Yaw), 0)
 	want := fw.Mul(mv.Y).Add(rt.Mul(mv.X))
@@ -196,7 +196,7 @@ func (g *Game) updateFoot(dt float64) {
 	if !f.Ground {
 		k = 2
 	}
-	a := math.Min(1, k*dt)
+	a := min(1, k*dt)
 	f.Vel.X += (want.X - f.Vel.X) * a
 	f.Vel.Y += (want.Y - f.Vel.Y) * a
 	f.Vel.Z -= 9.81 * dt
@@ -256,10 +256,10 @@ func (g *Game) moveAxis(f *Foot, ax int, d float64) {
 	if ax == 2 {
 		f.Host.overlaps(lo, hi, func(i int, blo, bhi Vec3) {
 			if d < 0 {
-				p.Z = math.Max(p.Z, bhi.Z)
+				p.Z = max(p.Z, bhi.Z)
 				f.Ground = true
 			} else {
-				p.Z = math.Min(p.Z, blo.Z-hgt)
+				p.Z = min(p.Z, blo.Z-hgt)
 			}
 		})
 		if p.Z != f.Pos.Z+d {
@@ -272,7 +272,7 @@ func (g *Game) moveAxis(f *Foot, ax int, d float64) {
 	stepTo := p.Z
 	f.Host.overlaps(lo, hi, func(i int, blo, bhi Vec3) {
 		if bhi.Z-f.Pos.Z <= stepHeight && bhi.Z > f.Pos.Z {
-			stepTo = math.Max(stepTo, bhi.Z)
+			stepTo = max(stepTo, bhi.Z)
 			return
 		}
 		blocked = true
@@ -373,9 +373,9 @@ func (g *Game) doorsFor(in *Interior, p Vec3, dt float64) {
 			}
 			step := g.frameDt * 2.2
 			if target > d.Open {
-				d.Open = math.Min(1, d.Open+step)
+				d.Open = min(1, d.Open+step)
 			} else {
-				d.Open = math.Max(0, d.Open-step)
+				d.Open = max(0, d.Open-step)
 			}
 		}
 		_ = b
@@ -392,7 +392,7 @@ func (g *Game) lookItem(f *Foot) int {
 		d := v.Len()
 		if it.Kind == ItemButton {
 			// small targets: pick by aim, within arm's reach
-			c := v.Mul(1 / math.Max(d, 1e-6)).Dot(fw)
+			c := v.Mul(1 / max(d, 1e-6)).Dot(fw)
 			if d < 1.9 && c > 0.9985 {
 				if s := (1 - c) * 100; s < bd {
 					best, bd = i, s
@@ -403,7 +403,7 @@ func (g *Game) lookItem(f *Foot) int {
 		if d > it.Rad+0.6 {
 			continue
 		}
-		c := v.Mul(1 / math.Max(d, 1e-6)).Dot(fw)
+		c := v.Mul(1 / max(d, 1e-6)).Dot(fw)
 		if d > 0.9 && c < 0.75 {
 			continue
 		}
@@ -621,7 +621,7 @@ func (g *Game) renderIndoor(in *Interior, hp Vec3, hq Quat, eye Vec3, lq Quat, s
 		}
 		glow := 0.0
 		if fs == s && fs.Docked == nil && !fs.Landed {
-			glow = math.Max(0, fs.Thrust.Y) * 0.7
+			glow = max(0, fs.Thrust.Y) * 0.7
 		}
 		r.Meshes = append(r.Meshes, MeshInst{M: fs.Mesh, Pos: v, Q: fs.Q, Scale: 0.001, Glow: glow, Lit: r.sunVisibility(fs.Pos())})
 	}
@@ -660,7 +660,7 @@ func meshMinZ(m *Mesh) float64 {
 	}
 	z := 0.0
 	for _, t := range m.Tris {
-		z = math.Min(z, math.Min(t.A.Z, math.Min(t.B.Z, t.C.Z)))
+		z = min(z, min(t.A.Z, min(t.B.Z, t.C.Z)))
 	}
 	meshZCache[m] = z
 	return z
