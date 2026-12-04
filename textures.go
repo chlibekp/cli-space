@@ -46,6 +46,7 @@ func loadTextures() error {
 	}
 	earthLand = imageToTexF(limg)
 	earthLights = buildNightLights(earthLand.W/2, earthLand.H/2)
+	loadElevation()
 	return nil
 }
 

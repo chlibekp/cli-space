@@ -32,6 +32,9 @@ type landInfo struct {
 // (world position relative to the body centre, km), 0 over open ground.
 func (gc *groundCtx) roofBelow(pw Vec3) float64 {
 	if gc == nil || !gc.on3D || gc.blk == nil {
+		if gc != nil && gc.b != nil {
+			return gc.b.terrainAt(pw.Norm()) * 1000
+		}
 		return 0
 	}
 	d := pw.Sub(gc.G).Mul(1000)
@@ -39,19 +42,20 @@ func (gc *groundCtx) roofBelow(pw Vec3) float64 {
 	X := gc.X0 + gc.cr*gc.sx*e - gc.sr*n
 	Y := gc.Y0 + gc.sr*gc.sx*e + gc.cr*n
 	i, j := int(math.Floor(X/gB)), int(math.Floor(Y/gB))
+	ground := gc.terr(X, Y, 2)
 	bk := gc.block(i, j)
 	if bk == nil || bk.maxH <= 0 {
-		return 0
+		return ground
 	}
 	var ry gRay
 	ry.ox, ry.oy = X, Y
 	ry.set(0, 0, -1)
-	const top = 400.0
+	top := ground + 400.0
 	var h gHit
-	if gc.hitBlock(i, j, bk, &ry, top, top, false, &h) {
-		return math.Max(0, top-h.t)
+	if gc.hitBlock(i, j, bk, &ry, top, 400, false, &h) {
+		return math.Max(ground, top-h.t)
 	}
-	return 0
+	return ground
 }
 
 func (g *Game) landingInfo() landInfo {
@@ -70,6 +74,7 @@ func (g *Game) landingInfo() landInfo {
 	v := s.RelVel.Sub(s.airVel()).Mul(1000)
 	li.vs = v.Dot(up)
 	li.gs = v.Sub(up.Mul(li.vs)).Len()
+	li.roof = b.terrainAt(s.Rel) * 1000
 	if gc := curGround; gc != nil && gc.b == b {
 		li.roof = gc.roofBelow(s.Rel)
 	}

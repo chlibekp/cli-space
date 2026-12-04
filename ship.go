@@ -186,6 +186,11 @@ func (s *Ship) Altitude() float64 {
 	return s.Rel.Len() - s.Ref.SurfaceRadius(s.Rel)
 }
 
+// AGL is the height above the ground (terrain included), km.
+func (s *Ship) AGL() float64 {
+	return s.Rel.Len() - s.Ref.GroundRadius(s.Rel)
+}
+
 func (s *Ship) MaxSpeed() float64 {
 	v := s.Spec.SCM
 	if s.NavMode {
@@ -443,7 +448,7 @@ func (s *Ship) checkGround(g *Game) bool {
 	if b.Kind == KStation || b.Kind == KCity {
 		return false
 	}
-	surf := b.SurfaceRadius(s.Rel) + s.Spec.Length*0.0002
+	surf := b.GroundRadius(s.Rel) + s.Spec.Length*0.0002
 	r := s.Rel.Len()
 	if r >= surf {
 		return false

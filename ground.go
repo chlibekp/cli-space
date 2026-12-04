@@ -1,6 +1,9 @@
 package main
 
-import "math"
+import (
+	"math"
+	"sync"
+)
 
 // ---------------------------------------------------------------------------
 // Near-ground Earth.
@@ -45,6 +48,9 @@ type gBlk struct {
 	u      float32
 	osm    bool // inside a mapped real city
 	seed   uint32
+	thi    float32 // highest terrain in the block (m, with a margin)
+	dry    bool    // mountains: no procedural rivers
+	alp    bool    // natural mountain ground (no fields)
 }
 
 type gCity struct {
@@ -93,6 +99,87 @@ type groundCtx struct {
 	cacheKey     [4]float64
 	osm          *osmCity
 	topH         float64
+
+	// terrain: heights are absolute (m above the ellipsoid)
+	bc   *bodyCtx
+	tg   *tGen
+	tA   [6]float64 // pattern (X, Y) offsets -> terrain gnomonic coords
+	hg   float64    // ground height under the camera
+	tMax float64    // highest terrain in the block cache
+	tKey [3]*tLevel
+	osmB float64 // ground height of the mapped city
+}
+
+// terr returns the terrain height (m) at pattern coordinates.
+func (gc *groundCtx) terr(X, Y, fp float64) float64 {
+	if gc.tg == nil {
+		return 0
+	}
+	dX, dY := X-gc.X0, Y-gc.Y0
+	return gc.tg.height(gc.tA[0]+gc.tA[1]*dX+gc.tA[2]*dY, gc.tA[3]+gc.tA[4]*dX+gc.tA[5]*dY, fp)
+}
+
+// terrNormal returns the terrain's world normal (with fine roughness), height,
+// slope and a mottling value at a camera-relative world point (km).
+func (gc *groundCtx) terrNormal(pW Vec3, fpm float64) (Vec3, float64, float64, float64) {
+	if gc.tg == nil || gc.bc == nil {
+		return gc.U, 0, 0, 0
+	}
+	b := gc.b
+	l := b.WorldToLocal(pW.Sub(gc.bc.c))
+	k2 := gc.bc.k * gc.bc.k
+	key := Vec3{l.X, l.Y, l.Z * k2}.Norm()
+	x, y, ok := gc.tg.project(key)
+	if !ok {
+		return gc.U, 0, 0, 0
+	}
+	h, gx, gy := gc.tg.grad(x, y, fpm)
+	n, sl := gc.tg.normal(key, gx, gy)
+	n, m := terrDetail(n, key, fpm, sl)
+	return b.LocalToWorld(n), h, sl, m
+}
+
+// terrShadow is the sunlight (0..1) left by terrain at a camera-relative
+// world point (km).
+func (gc *groundCtx) terrShadow(pW Vec3, fpm float64) float64 {
+	bc := gc.bc
+	if gc.tg == nil || bc == nil || !bc.terrMarch {
+		return 1
+	}
+	b := gc.b
+	o := pW.Sub(bc.c)
+	pS := Vec3{o.Dot(b.AX), o.Dot(b.AY), o.Dot(b.AZ) * bc.k}
+	return gc.tg.shadow(pS, bc.LS, bc.R, bc.k, fpm)
+}
+
+// setupTerrain links the ground context to the terrain cache.
+func (gc *groundCtx) setupTerrain(bc *bodyCtx) {
+	gc.bc = bc
+	gc.tg = bc.terr
+	gc.hg = 0
+	if gc.tg == nil {
+		return
+	}
+	b := gc.b
+	k2 := bc.k * bc.k
+	at := func(e, n float64) (float64, float64) {
+		p := gc.G.Add(gc.E.Mul(e / 1000)).Add(gc.N.Mul(n / 1000))
+		l := b.WorldToLocal(p)
+		x, y, _ := gc.tg.project(Vec3{l.X, l.Y, l.Z * k2}.Norm())
+		return x, y
+	}
+	x0, y0 := at(0, 0)
+	xe, ye := at(1000, 0)
+	xn, yn := at(0, 1000)
+	// d(gen)/d(e, n)
+	je := [2]float64{(xe - x0) / 1000, (ye - y0) / 1000}
+	jn := [2]float64{(xn - x0) / 1000, (yn - y0) / 1000}
+	// pattern offsets -> (e, n): e = (cr dX + sr dY)/sx, n = -sr dX + cr dY
+	cr, sr, sx := gc.cr, gc.sr, gc.sx
+	eX, eY := cr/sx, sr/sx
+	nX, nY := -sr, cr
+	gc.tA = [6]float64{x0, je[0]*eX + jn[0]*nX, je[0]*eY + jn[0]*nY, y0, je[1]*eX + jn[1]*nX, je[1]*eY + jn[1]*nY}
+	gc.hg = gc.tg.height(x0, y0, 1)
 }
 
 // curGround is the near-ground context of the current frame (nil when far).
@@ -151,6 +238,7 @@ func (r *Renderer) setupGround(bc *bodyCtx) {
 	gc.rot = gc.zoneRot(gc.camLat, gc.camLon)
 	gc.cr, gc.sr = math.Cos(gc.rot), math.Sin(gc.rot)
 	gc.X0, gc.Y0 = gc.xy(gc.camLat, gc.camLon, gc.ref, gc.rot)
+	gc.setupTerrain(bc)
 	gc.osm = nil
 	gc.topH = 420
 	if !dbgFlags["noosm"] {
@@ -158,6 +246,10 @@ func (r *Renderer) setupGround(bc *bodyCtx) {
 			c.setFrame(gc.rot, gc.ref)
 			gc.osm = c
 			gc.topH = math.Max(420, c.maxH+5)
+			gc.osmB = 0
+			if gc.tg != nil {
+				gc.osmB = osmBase(c.lat0, c.lon0)
+			}
 		}
 	}
 
@@ -214,7 +306,7 @@ func (r *Renderer) setupGround(bc *bodyCtx) {
 	// trace in 3D only while buildings are a few pixels or more; beyond, the
 	// block averages of the 2D cover take over
 	gc.maxT = clamp(16/r.pixAng, 900, 7000)
-	gc.on3D = gc.hc < math.Min(g3DAlt, gc.maxT*0.85)
+	gc.on3D = gc.hc-gc.hg < math.Min(g3DAlt, gc.maxT*0.85)
 	if gc.on3D {
 		gc.buildCache()
 	}
@@ -351,6 +443,7 @@ func (gc *groundCtx) buildCache() {
 	}
 	key := [4]float64{gc.rot, gc.ref, float64(n), ok}
 	if gc.blk != nil && key == gc.cacheKey && absI(ci-gc.ci0) < n/3 && absI(cj-gc.cj0) < n/3 && gc.cn >= n {
+		gc.terrBounds(false)
 		return
 	}
 	n += n / 3
@@ -381,6 +474,10 @@ func (gc *groundCtx) buildCache() {
 				u = 0
 			}
 			gc.blk[jj*size+ii] = makeBlock(i, j, u, X, Y, true)
+			if rl := reliefAt(lat, lon); rl > 260 {
+				b := &gc.blk[jj*size+ii]
+				b.river, b.dry, b.alp = false, true, rl > 500
+			}
 			if c := gc.osm; c != nil {
 				ex, ey := c.fwd(X, Y)
 				if m := math.Max(c.half, c.ringHalf) + gB*0.75; math.Abs(ex) < m && math.Abs(ey) < m {
@@ -388,6 +485,81 @@ func (gc *groundCtx) buildCache() {
 					b.osm, b.maxH, b.nx = true, 0, 0
 				}
 			}
+		}
+	}
+	gc.terrBounds(true)
+}
+
+// terrBounds finds the highest terrain in each cached block (again whenever
+// the terrain levels it reads were rebuilt).
+func (gc *groundCtx) terrBounds(force bool) {
+	var key [3]*tLevel
+	if gc.tg != nil {
+		copy(key[:], gc.tg.lv[2:5])
+	}
+	if !force && key == gc.tKey {
+		return
+	}
+	gc.tKey = key
+	size := 2*gc.cn + 1
+	nw := numWorkers()
+	tops := make([]float64, nw)
+	tree := snowLine(gc.camLat) - 1000
+	var wg sync.WaitGroup
+	for w := 0; w < nw; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			top := 0.0
+			for jj := w; jj < size; jj += nw {
+				for ii := 0; ii < size; ii++ {
+					bk := &gc.blk[jj*size+ii]
+					if gc.tg == nil {
+						bk.thi = 0
+						continue
+					}
+					i, j := gc.ci0-gc.cn+ii, gc.cj0-gc.cn+jj
+					lo, hi := math.Inf(1), 0.0
+					for b := 0; b <= 4; b++ {
+						for a := 0; a <= 4; a++ {
+							h := gc.terr((float64(i)+float64(a)/4)*gB, (float64(j)+float64(b)/4)*gB, 30)
+							lo, hi = math.Min(lo, h), math.Max(hi, h)
+						}
+					}
+					bk.thi = float32(hi + 4 + 0.15*(hi-lo))
+					top = math.Max(top, float64(bk.thi))
+					if !bk.osm {
+						steepen(bk, (hi-lo)/gB, hi, tree)
+					}
+				}
+			}
+			tops[w] = top
+		}(w)
+	}
+	wg.Wait()
+	gc.tMax = 0
+	for _, t := range tops {
+		gc.tMax = math.Max(gc.tMax, t)
+	}
+}
+
+// steepen turns building plots on steep slopes into forest, and forest above
+// the tree line into open ground.
+func steepen(bk *gBlk, slope, hi, tree float64) {
+	switch bk.kind {
+	case luSuburb, luMid, luDense, luIndustrial, luPark:
+		if slope < 0.3 {
+			return
+		}
+		*bk = gBlk{kind: luForest, seed: bk.seed, tower: -1, maxH: 19, thi: bk.thi, dry: bk.dry, u: bk.u, alp: true}
+		fallthrough
+	case luForest:
+		if hi > tree+80*hashf(bk.seed>>9) {
+			*bk = gBlk{kind: luRural, seed: bk.seed, tower: -1, thi: bk.thi, dry: bk.dry, u: bk.u, alp: true}
+		}
+	case luRural:
+		if slope > 0.35 || hi > tree {
+			bk.nx, bk.ny, bk.maxH, bk.alp = 0, 0, 0, true
 		}
 	}
 }
@@ -431,6 +603,20 @@ type gHit struct {
 	ob             *oBld
 	oring, oedge   int
 	os             float64
+	base           float64 // ground height under the object (m)
+}
+
+// hits2D reports whether the ray's ground track crosses a rectangle before tmax.
+func (ry *gRay) hits2D(x0, y0, x1, y1, tmax float64) bool {
+	tx0, tx1 := (x0-ry.ox)*ry.ivx, (x1-ry.ox)*ry.ivx
+	if tx0 > tx1 {
+		tx0, tx1 = tx1, tx0
+	}
+	ty0, ty1 := (y0-ry.oy)*ry.ivy, (y1-ry.oy)*ry.ivy
+	if ty0 > ty1 {
+		ty0, ty1 = ty1, ty0
+	}
+	return math.Max(tx0, ty0) <= math.Min(math.Min(tx1, ty1), tmax) && math.Min(tx1, ty1) >= 0
 }
 
 func inv(v float64) float64 {
@@ -570,14 +756,23 @@ func (gc *groundCtx) hitBlock(i, j int, bk *gBlk, ry *gRay, oh, tmax float64, an
 				if bk.river && riverVal((x0+x1)/2, (y0+y1)/2) < 0.002 {
 					continue
 				}
+				if !ry.hits2D(x0-1, y0-1, x1+1, y1+1, best) {
+					continue
+				}
+				// the lot stands on its lowest corner (dug into the slope)
+				base := 0.0
+				if gc.tg != nil {
+					base = math.Min(math.Min(gc.terr(x0, y0, 2), gc.terr(x1, y0, 2)), math.Min(gc.terr(x0, y1, 2), gc.terr(x1, y1, 2)))
+				}
+				ohl := oh - base
 				var ps gParts
 				lotParts(bk.kind, x0, y0, x1, y1, ht, ls, int(bk.tower) == idx, &ps)
 				for k := 0; k < ps.n; k++ {
 					p := &ps.p[k]
-					if ry.vh >= 0 && oh > p.top() {
+					if ry.vh >= 0 && ohl > p.top() {
 						continue
 					}
-					t, f, ln, ok := ry.hitPart(oh, p)
+					t, f, ln, ok := ry.hitPart(ohl, p)
 					if !ok || t >= best || t < 0 {
 						continue
 					}
@@ -590,6 +785,7 @@ func (gc *groundCtx) hitBlock(i, j int, bk *gBlk, ry *gRay, oh, tmax float64, an
 					h.x0, h.y0, h.x1, h.y1, h.h, h.z1 = p.x0, p.y0, p.x1, p.y1, ht, p.z1
 					h.pkind, h.tile = p.kind, p.tile
 					h.seed = ls ^ bk.seed
+					h.base = base
 					h.glass = bk.glass && (bk.kind == luDense || int(bk.tower) == idx) && p.kind != pRoofUnit
 				}
 			}
@@ -647,7 +843,14 @@ func (gc *groundCtx) hitBlock(i, j int, bk *gBlk, ry *gRay, oh, tmax float64, an
 			if bk.river && riverVal(cx, cy) < 0.002 {
 				continue
 			}
-			t, ok := ry.sphere(oh, cx, cy, cz, rr)
+			if !ry.hits2D(cx-rr, cy-rr, cx+rr, cy+rr, best) {
+				continue
+			}
+			base := 0.0
+			if gc.tg != nil {
+				base = gc.terr(cx, cy, 2) - 0.5
+			}
+			t, ok := ry.sphere(oh-base, cx, cy, cz, rr)
 			if !ok || t >= best {
 				continue
 			}
@@ -662,6 +865,7 @@ func (gc *groundCtx) hitBlock(i, j int, bk *gBlk, ry *gRay, oh, tmax float64, an
 			h.t, h.kind = t, 2
 			h.cx, h.cy, h.cz, h.rr = cx, cy, cz, rr
 			h.seed = th
+			h.base = base
 		}
 	}
 	if found {
@@ -711,7 +915,7 @@ func (gc *groundCtx) march(ry *gRay, t0, t1 float64, any bool, h *gHit) bool {
 			oh := ry.oh + ry.kap*tm*tm
 			hin := oh + ry.vh*t
 			hout := oh + ry.vh*tn
-			if math.Min(hin, hout) < float64(bk.maxH) {
+			if math.Min(hin, hout) < float64(bk.maxH+bk.thi) {
 				if gc.hitBlock(i, j, bk, ry, oh, t1, any, h) && (!any || h.occl >= 0.8) {
 					return true
 				}
@@ -740,7 +944,7 @@ func (gc *groundCtx) trace(d Vec3, tg float64, h *gHit) bool {
 	ry.ox, ry.oy, ry.oh = gc.X0, gc.Y0, gc.hc
 	ry.set(gc.cr*gc.sx*de-gc.sr*dn, gc.sr*gc.sx*de+gc.cr*dn, du)
 	ry.kap = (1 - du*du) / (2 * gEarthR)
-	top := gc.topH
+	top := gc.topH + gc.tMax
 	t0 := 0.0
 	if gc.hc > top {
 		if du >= 0 {
@@ -759,8 +963,11 @@ func (gc *groundCtx) trace(d Vec3, tg float64, h *gHit) bool {
 		if hitP {
 			te = h.t
 		}
-		if c.trace(&ry, t0, te, false, &ho) {
+		ro := ry
+		ro.oh -= gc.osmB
+		if c.trace(&ro, t0, te, false, &ho) {
 			*h = ho
+			h.base = gc.osmB
 			hitP = true
 			X := ry.ox + ry.vx*h.t
 			Y := ry.oy + ry.vy*h.t
@@ -771,7 +978,7 @@ func (gc *groundCtx) trace(d Vec3, tg float64, h *gHit) bool {
 	if hitP {
 		h.X = ry.ox + ry.vx*h.t
 		h.Y = ry.oy + ry.vy*h.t
-		h.H = gc.hc + ry.vh*h.t + ry.kap*h.t*h.t
+		h.H = gc.hc + ry.vh*h.t + ry.kap*h.t*h.t - h.base
 		return true
 	}
 	if tg <= gc.maxT {
@@ -779,6 +986,7 @@ func (gc *groundCtx) trace(d Vec3, tg float64, h *gHit) bool {
 		h.X = ry.ox + ry.vx*tg
 		h.Y = ry.oy + ry.vy*tg
 		h.H = 0
+		h.base = gc.hc + ry.vh*tg + ry.kap*tg*tg
 		i, j := int(math.Floor(h.X/gB)), int(math.Floor(h.Y/gB))
 		h.blk, h.bi, h.bj = gc.block(i, j), i, j
 		return true
@@ -794,12 +1002,13 @@ func (gc *groundCtx) sunOcclusion(X, Y, H float64) float64 {
 	var ry gRay
 	ry.ox, ry.oy, ry.oh = X, Y, H+0.05
 	ry.set(gc.lX, gc.lY, gc.lH)
-	tmax := math.Min(900, (gc.topH-H)/gc.lH)
+	tmax := math.Min(900, (gc.topH+gc.tMax-H)/gc.lH)
 	var h gHit
 	if gc.march(&ry, 0.06, tmax, true, &h) {
 		return h.occl
 	}
 	if gc.osm != nil {
+		ry.oh -= gc.osmB
 		gc.osm.trace(&ry, 0.06, tmax, true, &h)
 	}
 	return h.occl
@@ -1030,6 +1239,11 @@ func (gc *groundCtx) surfLOD(X, Y, fpm, night float64, bk *gBlk, i, j int, base 
 	case bk.kind == luForest:
 		n := FBM(V(X*0.12, Y*0.12, 6), octFor(fpm*0.12, 1, 3), 2, 0.5)
 		s.alb = RGB(0.025, 0.06, 0.02).Mul(1 + 0.6*n)
+	case bk.alp:
+		// natural ground: meadow, scrub and scree in patches
+		n := FBM(V(X*0.013, Y*0.013, 2.2), octFor(fpm*0.013, 1, 5), 2.1, 0.5)
+		c := base.Mul(1.1).Lerp(RGB(0.07, 0.1, 0.04), 0.3)
+		s.alb = c.Lerp(RGB(0.03, 0.06, 0.025), smoothstep(0.15, 0.45, n)*0.6).Lerp(RGB(0.2, 0.19, 0.16), smoothstep(-0.25, -0.5, n)*0.5)
 	default:
 		s = gc.fields(X, Y, fpm, base)
 	}
@@ -1251,6 +1465,10 @@ func (r *Renderer) shadeNear(gc *groundCtx, d Vec3, h *gHit) Col {
 		ao = 0.6 + 0.4*clamp(cn.Z+0.5, 0, 1)
 	case 3:
 		n = gc.U
+		slope, mot := 0.0, 0.0
+		if gc.tg != nil {
+			n, _, slope, mot = gc.terrNormal(pW, math.Max(fpm, 0.5))
+		}
 		bk := h.blk
 		if bk == nil {
 			var tmp gBlk
@@ -1259,6 +1477,9 @@ func (r *Renderer) shadeNear(gc *groundCtx, d Vec3, h *gHit) Col {
 		base := RGB(0.12, 0.13, 0.08)
 		s := gc.surf(h.X, h.Y, fpm, night, bk, h.bi, h.bj, base)
 		alb, spec, emit, pool = s.alb, s.spec, s.emit, s.pool
+		if h.base > 30 && !s.water {
+			alb = terrainMaterial(alb, h.base, slope, gc.camLat, mot)
+		}
 		_ = pool
 		wat = s.water
 	}
@@ -1269,7 +1490,10 @@ func (r *Renderer) shadeNear(gc *groundCtx, d Vec3, h *gHit) Col {
 	if ndl > 0 && gc.sunC.Lum() > 0 {
 		vis := 1.0
 		if h.kind != 2 || true {
-			vis = 1 - gc.sunOcclusion(h.X, h.Y, math.Max(h.H, 0)+0.3*n.Dot(gc.U))
+			vis = 1 - gc.sunOcclusion(h.X, h.Y, math.Max(h.H, 0)+h.base+0.3*n.Dot(gc.U))
+		}
+		if vis > 0 {
+			vis *= gc.terrShadow(pW.Add(n.Mul(0.0005)), fpm)
 		}
 		if vis > 0 && gc.player.On {
 			vis *= gc.shipShadow(pW.Add(n.Mul(0.0003)))
@@ -1355,6 +1579,9 @@ func (gc *groundCtx) earthDetail(nL Vec3, lat, lon, fpm, land, texDens, sunDot f
 		u := gc.urban(lat, lon, X, Y, texDens)
 		tmp = makeBlock(i, j, u, (float64(i)+0.5)*gB, (float64(j)+0.5)*gB, false)
 		tmp.river = true
+		if rl := reliefAt(lat, lon); rl > 260 {
+			tmp.river, tmp.dry, tmp.alp = false, true, rl > 500
+		}
 		bk = &tmp
 	}
 	night := smoothstep(0.08, -0.12, sunDot)
@@ -1373,7 +1600,7 @@ func (gc *groundCtx) earthDetail(nL Vec3, lat, lon, fpm, land, texDens, sunDot f
 
 // water overlays rivers; bridges keep the street surface.
 func (gc *groundCtx) water(X, Y float64, bk *gBlk, s *gSurf, street bool) {
-	if !(bk.river || bk.kind == luRural || bk.kind == luForest) || street {
+	if !(bk.river || bk.kind == luRural || bk.kind == luForest) || street || bk.dry {
 		return
 	}
 	if rv := riverVal(X, Y); rv < 0.002 {

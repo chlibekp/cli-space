@@ -359,8 +359,11 @@ type bodyCtx struct {
 	isStar    bool
 	starCol   Col
 	starInt   float64
-	psDir     Vec3 // direction to the parent planet (planetshine)
-	psCol     Col  // planetshine irradiance * exposure
+	psDir     Vec3  // direction to the parent planet (planetshine)
+	psCol     Col   // planetshine irradiance * exposure
+	terr      *tGen // Earth's terrain cache (nil elsewhere)
+	terrMarch bool  // rays are marched through the terrain
+	camAlt    float64
 }
 
 func (r *Renderer) drawBodies() {
@@ -514,6 +517,24 @@ func (r *Renderer) makeCtx(b *Body, c Vec3, dist float64) *bodyCtx {
 		bc.odLUT = getODTable(b.Atmo, bc.R, bc.Ra)
 		bc.clouds = b.Atmo.Clouds && !dbgFlags["noclouds"]
 		bc.Rc = b.Radius + 5
+	}
+	bc.camAlt = bc.oS.Len() - bc.R
+	if b.Surf == SEarth && elevPix != nil && !dbgFlags["noterrain"] && bc.camAlt < 4000 {
+		key := Vec3{bc.oS.X, bc.oS.Y, bc.oS.Z * bc.k}
+		agl := bc.camAlt * 1000
+		if g := earthTerrain.cur.Load(); g != nil {
+			if x, y, ok := g.project(key.Norm()); ok {
+				agl -= g.height(x, y, 4)
+			}
+		}
+		minS := math.Max(agl, 1) * r.pixAng
+		if terrainSync {
+			earthTerrain.settle(key, minS)
+		} else {
+			earthTerrain.update(key, minS)
+		}
+		bc.terr = earthTerrain.cur.Load()
+		bc.terrMarch = bc.terr != nil && bc.camAlt < 300
 	}
 	// planetshine: sunlight reflected by the parent planet onto a moon. Exaggerated
 	// (eye adaptation) so the night side of a moon is faintly visible, as in reality.
@@ -773,6 +794,21 @@ func (r *Renderer) shadePixel(bc *bodyCtx, b *Body, d Vec3, behind Col, behindDe
 		tEnd = tS0
 	}
 
+	// terrain: mountains rise above the sphere
+	if bc.terrMarch {
+		lim := math.Inf(1)
+		if hitS {
+			lim = tS0
+		}
+		if zf > 0 && !math.IsInf(behindDepth, 1) {
+			lim = math.Min(lim, behindDepth/zf)
+		}
+		tr := bc.terr.ray(oS, dS, bc.R, bc.k, r.pixAng)
+		if tt, ok := tr.march(0, lim); ok {
+			tS0, hitS, tEnd = tt, true, tt
+		}
+	}
+
 	// near ground: 3D city, trees and shaded ground under ~3 km
 	nearHit := false
 	if gc := curGround; gc != nil && gc.on3D && gc.b == b {
@@ -898,7 +934,35 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 	ndlG := nG.Dot(L)
 	smp := surfaceSample(b, nL, fp, r.T, ndlG)
 	n := nG
-	if hasBump(b.Surf) && fp < 0.08 && (b.Surf != SEarth || surfaceHeight(b, nL, fp*4) != 0) {
+	tShadow := 1.0
+	skyOcc := 1.0
+	if b.Surf == SEarth && elevPix != nil && !dbgFlags["noterrain"] {
+		fpm := fp * bc.R * 1000
+		var h, slope float64
+		var nT Vec3
+		if g := bc.terr; g != nil {
+			if x, y, ok := g.project(nL); ok {
+				var gx, gy float64
+				h, gx, gy = g.grad(x, y, fpm)
+				// relief is exaggerated a little from orbit so it reads
+				ex := mix(1, 2.2, smoothstep(40, 900, bc.camAlt))
+				nT, slope = g.normal(nL, gx*ex, gy*ex)
+			}
+		}
+		if nT == (Vec3{}) {
+			nT, h, slope = demNormal(nL, fpm, mix(1, 2.2, smoothstep(40, 900, bc.camAlt)))
+		}
+		if h > 0.5 {
+			skyOcc = 0.55 + 0.45*nT.Dot(nL)
+			nT, mn := terrDetail(nT, nL, fpm, slope)
+			n = b.LocalToWorld(nT)
+			lat, _ := latLonOf(nL)
+			smp.Albedo = terrainMaterial(smp.Albedo, h, slope, lat, mn)
+			if bc.terrMarch && fpm < 3000 && n.Dot(L) > 0 && ndlG > -0.05 {
+				tShadow = bc.terr.shadow(pS, bc.LS, bc.R, bc.k, fpm)
+			}
+		}
+	} else if hasBump(b.Surf) && fp < 0.08 {
 		e := math.Max(fp*0.75, 2e-7)
 		t1 := V(0, 0, 1).Cross(nL)
 		if t1.Len2() < 1e-12 {
@@ -930,7 +994,7 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 			direct = direct.MulC(CV(expV(a.BetaR.Mul(-odR).Add(V(1, 1, 1).Mul(-a.BetaM * 1.1 * odM)))))
 		}
 	}
-	shadow := r.eclipse(bc, pS, nG)
+	shadow := r.eclipse(bc, pS, nG) * tShadow
 	if b.Ring != nil {
 		// ring shadow on the planet
 		if math.Abs(bc.LS.Z) > 1e-6 {
@@ -954,7 +1018,11 @@ func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64)
 	// ambient / skylight
 	amb := 0.0015 * r.Exposure
 	if bc.atmo != nil {
-		sky := bc.sunCol.MulC(RGB(0.8, 0.9, 1.1)).Mul(0.12 * smoothstep(-0.25, 0.3, ndlG) * math.Max(shadow, 0.5))
+		sky := bc.sunCol.MulC(RGB(0.8, 0.9, 1.1)).Mul(0.12 * smoothstep(-0.25, 0.3, ndlG) * math.Max(shadow, 0.5) * skyOcc)
+		if skyOcc < 1 {
+			// mountains: open sky fills the shadows with blue light
+			sky = sky.Add(bc.sunCol.MulC(RGB(0.6, 0.8, 1.2)).Mul(0.1 * smoothstep(-0.2, 0.3, ndlG) * skyOcc))
+		}
 		col = col.Add(smp.Albedo.MulC(sky))
 	}
 	col = col.Add(smp.Albedo.Mul(amb))

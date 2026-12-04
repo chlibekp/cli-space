@@ -787,7 +787,7 @@ func (g *Game) Update(dt float64) {
 	// slow time warp down automatically near a surface
 	s := g.Ship
 	if !g.Paused && g.WarpIdx > 0 && !s.Landed && s.QS == QIdle && s.Ref.Kind != KStar && s.Ref.Kind != KStation {
-		alt := s.Altitude()
+		alt := s.AGL()
 		if alt < 200 && g.Warp() > 10 {
 			g.WarpIdx = 1
 			g.Msg("Time warp limited near the surface")
@@ -879,7 +879,7 @@ func (g *Game) RenderFrame(dt float64) {
 	r.Meshes = r.Meshes[:0]
 	r.Player = PlayerInfo{On: true, M: s.Mesh, Pos: s.Pos().Sub(pos), Q: s.Q}
 	if s.Subs.Cons[PLights].Ratio() > 0.5 && s.Ref.Surf == SEarth {
-		r.Player.Lamp = smoothstep(2.5, 1.2, s.Altitude())
+		r.Player.Lamp = smoothstep(2.5, 1.2, s.AGL())
 	}
 	lit := 1.0
 	if g.Cam != CamCockpit {

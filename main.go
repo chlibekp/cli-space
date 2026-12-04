@@ -137,6 +137,7 @@ func main() {
 
 	if *shot != "" {
 		osmSync = true
+		terrainSync = true
 		g.T = &Term{Cols: *sw, Rows: *sh, Mode: pickMode(), Px: px}
 		if *native {
 			g.T.Native = true
@@ -365,7 +366,7 @@ func (g *Game) placeNear(name string, alt float64, look string, lat, lon float64
 			s.Rel = dir.Mul(b.Pos.Sub(ref.Pos).Len() + alt)
 		}
 		if b.Kind != KCity && lat < 999 && ref.Surf != 0 {
-			s.Rel = dir.Mul(ref.SurfaceRadius(dir) + alt)
+			s.Rel = dir.Mul(ref.GroundRadius(dir) + alt)
 		}
 		s.Frame = s.defaultFrame()
 		s.RelVel = s.Frame
