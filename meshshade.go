@@ -391,24 +391,16 @@ func (r *Renderer) fillG(a, b, c [3]float64, va, vb, vc gv, id, ti int32) bool {
 
 func (r *Renderer) shadeMeshes(ctxs []*meshCtx) {
 	g := r.gbuf
-	var wg sync.WaitGroup
-	n := 8
-	for k := 0; k < n; k++ {
-		y0, y1 := r.H*k/n, r.H*(k+1)/n
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := y0 * r.W; i < y1*r.W; i++ {
-				id := g.inst[i]
-				if id < 0 {
-					continue
-				}
-				c := ctxs[id]
-				r.FB[i] = c.shade(&c.mi.M.Tris[g.tri[i]], g.p[i], g.n[i])
+	parRows(r.H, func(y0, y1 int) {
+		for i := y0 * r.W; i < y1*r.W; i++ {
+			id := g.inst[i]
+			if id < 0 {
+				continue
 			}
-		}()
-	}
-	wg.Wait()
+			c := ctxs[id]
+			r.FB[i] = c.shade(&c.mi.M.Tris[g.tri[i]], g.p[i], g.n[i])
+		}
+	})
 }
 
 // hull returns plating detail at model point p with normal n:

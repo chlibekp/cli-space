@@ -861,13 +861,7 @@ func (b *IBox) lmSample(f int8, lo, hi Vec3, p Vec3) (Col, bool) {
 	return c00.Lerp(c10, du).Lerp(c01.Lerp(c11, du), dv), true
 }
 
-var workerCount = 0
-
-func numWorkers() int {
-	if workerCount == 0 {
-		workerCount = max(1, min(16, runtimeNumCPU()))
-	}
-	return workerCount
-}
+// numWorkers is how many goroutines the parallel passes use.
+var numWorkers = sync.OnceValue(func() int { return max(1, min(16, runtimeNumCPU())) })
 
 func runtimeNumCPU() int { return runtime.NumCPU() }

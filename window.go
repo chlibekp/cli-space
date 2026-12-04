@@ -77,6 +77,8 @@ type winApp struct {
 	ready    *winFrame
 	bufs     [3]*winFrame
 	quit     atomic.Bool
+	winBeat  func() // hang watchdog, window side
+	winShown atomic.Bool
 	mouseOn  atomic.Bool
 	footOn   atomic.Bool // walking: capture the cursor for mouse look
 	captured bool
@@ -144,6 +146,13 @@ func (a *winApp) Layout(ow, oh int) (int, int) {
 }
 
 func (a *winApp) Update() error {
+	// hang watchdog: the window counts as stuck only if it was last seen
+	// focused (a hidden or minimised window may legitimately stop updating)
+	a.winShown.Store(ebiten.IsFocused() && !ebiten.IsWindowMinimized())
+	if a.winBeat == nil {
+		a.winBeat = hangDog.beat("window", a.winShown.Load)
+	}
+	a.winBeat()
 	if a.quit.Load() {
 		return ebiten.Termination
 	}
@@ -240,7 +249,9 @@ func (a *winApp) gameLoop() {
 	g := a.g
 	start := time.Now()
 	last := start
+	beat := hangDog.beat("game loop", nil)
 	for !a.quit.Load() {
+		beat()
 		frameStart := time.Now()
 		a.mu.Lock()
 		in := a.in
@@ -305,7 +316,7 @@ func (a *winApp) setupCells(in winInput) {
 		g := a.g
 		if g.RScale == 0 {
 			// start near 0.35 megapixels; balanceQuality adjusts from there
-			g.RScale = clamp(math.Sqrt(float64(in.sw*in.sh)/350000), 1, 4)
+			g.RScale = clamp(math.Sqrt(float64(in.sw*in.sh)/350000), 1, maxRScale)
 		}
 		t.PW = max(int(float64(in.sw)/g.RScale), 32)
 		t.PH = max(int(float64(in.sh)/g.RScale), 32)

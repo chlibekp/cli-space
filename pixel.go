@@ -9,7 +9,6 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
-	"sync"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
@@ -23,24 +22,16 @@ const panelAlpha = 0.74
 func tonemapRGBA(fb []Col, w, h int, dst []byte) { Post.postRGBA(fb, w, h, dst) }
 
 func tonemapPlain(fb []Col, w, h int, dst []byte) {
-	var wg sync.WaitGroup
-	n := 8
-	for k := 0; k < n; k++ {
-		y0, y1 := h*k/n, h*(k+1)/n
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for y := y0; y < y1; y++ {
-				o := y * w
-				for x := 0; x < w; x++ {
-					c := Tonemap(fb[o+x])
-					p := dst[(o+x)*4 : (o+x)*4+4 : (o+x)*4+4]
-					p[0], p[1], p[2], p[3] = c[0], c[1], c[2], 255
-				}
+	parRows(h, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			o := y * w
+			for x := 0; x < w; x++ {
+				c := Tonemap(fb[o+x])
+				p := dst[(o+x)*4 : (o+x)*4+4 : (o+x)*4+4]
+				p[0], p[1], p[2], p[3] = c[0], c[1], c[2], 255
 			}
-		}()
-	}
-	wg.Wait()
+		}
+	})
 }
 
 // overlayLayer fills a 2x12-per-cell RGBA layer with the overlay's panel

@@ -18,29 +18,61 @@ func angDist(p Vec3, lat, lon float64) float64 {
 	return math.Acos(clamp(p.Dot(q), -1, 1)) / deg
 }
 
-func spotMask(p Vec3, s []spot, soft float64) float64 {
-	m := 0.0
+// spotSet is a list of round spots with a soft edge, prepared once: each
+// centre as a unit vector and the cosine of the outer radius, so spotMask
+// needs no trigonometry for the spots that are far from p.
+type spotSet struct {
+	soft  float64
+	spots []spot
+	v     []Vec3
+	cosO  []float64
+}
+
+func newSpots(soft float64, s []spot) *spotSet {
+	ss := &spotSet{soft: soft, spots: s}
 	for _, sp := range s {
-		d := angDist(p, sp.lat, sp.lon)
-		if d < sp.r*(1+soft) {
-			m = math.Max(m, 1-smoothstep(sp.r*(1-soft), sp.r*(1+soft), d))
+		outer := sp.r * (1 + soft)
+		ss.v = append(ss.v, latLonVec(sp.lat, sp.lon))
+		// a slightly larger angle, so rounding never rejects a point inside
+		ss.cosO = append(ss.cosO, math.Cos(math.Min(outer+0.01, 180)*deg))
+	}
+	return ss
+}
+
+func spotMask(p Vec3, ss *spotSet) float64 {
+	m := 0.0
+	soft := ss.soft
+	for i, sp := range ss.spots {
+		dot := p.Dot(ss.v[i])
+		if dot < ss.cosO[i] {
+			continue
+		}
+		outer := sp.r * (1 + soft)
+		d := math.Acos(clamp(dot, -1, 1)) / deg
+		if d < outer {
+			m = math.Max(m, 1-smoothstep(sp.r*(1-soft), outer, d))
 		}
 	}
 	return m
 }
 
-var lunarMaria = []spot{
+var moonRays = newSpots(0.5, []spot{{-43.3, -11.2, 1.2}, {9.6, -20.1, 1.3}, {8.1, -38, 0.8}})
+var marsBasins = newSpots(0.6, []spot{{-42.4, 70.5, 12}, {-49.7, -43, 7}, {20, 5, 10}})
+var neptuneSpot = newSpots(0.6, []spot{{-20, 40, 9}})
+var plutoHeart = newSpots(0.3, []spot{{25, 175, 15}, {8, 200, 17}})
+
+var lunarMaria = newSpots(0.3, []spot{
 	{32.8, -15.6, 17}, {28, 17.5, 9}, {8.5, 31.4, 10}, {17, 59.1, 6.5}, {-7.8, 51.3, 8},
 	{-15.2, 35.5, 5}, {-21.3, -16.6, 9}, {18.4, -57.4, 18}, {0, -45, 14}, {-5, -35, 9},
 	{56, -20, 5}, {56, 0, 5}, {57, 20, 4.5}, {55, -40, 4}, {-24.4, -38.6, 6}, {13.3, 3.6, 4},
 	{-10, -23, 5}, {7.5, -30.9, 7}, {1.3, 87.5, 5}, {13.3, 86.1, 4}, {-19.4, -92.8, 4},
 	{30, -45, 10}, {38, -30, 8}, {-12, 12, 3},
-}
+})
 
-var marsDark = []spot{
+var marsDark = newSpots(0.6, []spot{
 	{8.4, 69.5, 9}, {46.7, -21, 10}, {-25, -40, 14}, {-5, 0, 7}, {-20, 105, 12},
 	{-20, 145, 13}, {-30, -155, 12}, {-28, -100, 8}, {20, 100, 7}, {-15, 20, 8}, {-35, 45, 7},
-}
+})
 
 func latLonOf(p Vec3) (float64, float64) {
 	return math.Asin(clamp(p.Z, -1, 1)) / deg, math.Atan2(p.Y, p.X) / deg
@@ -124,11 +156,11 @@ func surfaceSample(b *Body, p Vec3, fp float64, t float64, sunDot float64) SurfS
 		}
 	case SMoon:
 		pw := p.Add(Vec3{FBM(p.Mul(4), 4, 2, 0.5), FBM(p.Mul(4).Add(V(5, 5, 5)), 4, 2, 0.5), FBM(p.Mul(4).Add(V(9, 1, 3)), 4, 2, 0.5)}.Mul(0.08)).Norm()
-		mare := spotMask(pw, lunarMaria, 0.3)
+		mare := spotMask(pw, lunarMaria)
 		n := FBM(p.Mul(6), 5, 2, 0.5)
 		a := mix(0.17, 0.075, clamp(mare+0.25*n, 0, 1)) * (1 + 0.15*FBM(p.Mul(40), octFor(fp, 40, 5), 2, 0.5))
 		// bright rayed craters
-		rays := spotMask(p, []spot{{-43.3, -11.2, 1.2}, {9.6, -20.1, 1.3}, {8.1, -38, 0.8}}, 0.5)
+		rays := spotMask(p, moonRays)
 		a += rays * 0.12
 		s.Albedo = RGB(a*1.02, a, a*0.96)
 	case SMercury:
@@ -144,11 +176,11 @@ func surfaceSample(b *Body, p Vec3, fp float64, t float64, sunDot float64) SurfS
 	case SMars:
 		n := FBM(p.Mul(4), octFor(fp, 4, 9), 2, 0.5)
 		pw := p.Add(Vec3{FBM(p.Mul(3), 4, 2, 0.5), FBM(p.Mul(3).Add(V(5, 5, 5)), 4, 2, 0.5), FBM(p.Mul(3).Add(V(9, 1, 3)), 4, 2, 0.5)}.Mul(0.18)).Norm()
-		dark := clamp(spotMask(pw, marsDark, 0.6)*0.9+0.35*n+0.15*smoothstep(-10, -40, lat), 0, 1)
+		dark := clamp(spotMask(pw, marsDark)*0.9+0.35*n+0.15*smoothstep(-10, -40, lat), 0, 1)
 		base := RGB(0.42, 0.17, 0.07).Lerp(RGB(0.55, 0.26, 0.12), 0.5+0.5*n)
 		c := base.Lerp(RGB(0.16, 0.08, 0.05), dark*0.7)
 		// Hellas and Argyre basins are bright
-		br := spotMask(pw, []spot{{-42.4, 70.5, 12}, {-49.7, -43, 7}, {20, 5, 10}}, 0.6)
+		br := spotMask(pw, marsBasins)
 		c = c.Lerp(RGB(0.6, 0.35, 0.2), br*0.5)
 		// Valles Marineris
 		if lat > -22 && lat < -2 && lon > -100 && lon < -25 {
@@ -178,7 +210,7 @@ func surfaceSample(b *Body, p Vec3, fp float64, t float64, sunDot float64) SurfS
 	case SNeptune:
 		n := FBM(Vec3{p.X * 3, p.Y * 3, p.Z * 25}, 5, 2, 0.5)
 		c := RGB(0.12, 0.25, 0.75).Mul(1 + 0.15*n)
-		ds := spotMask(p, []spot{{-20, 40, 9}}, 0.6)
+		ds := spotMask(p, neptuneSpot)
 		c = c.Lerp(RGB(0.05, 0.1, 0.35), ds*0.8)
 		streak := smoothstep(0.55, 0.8, FBM(Vec3{p.X * 6, p.Y * 6, p.Z * 60}, 3, 2, 0.5)+0.4)
 		c = c.Lerp(RGB(0.85, 0.9, 0.95), streak*0.6)
@@ -186,7 +218,7 @@ func surfaceSample(b *Body, p Vec3, fp float64, t float64, sunDot float64) SurfS
 	case SPluto:
 		n := FBM(p.Mul(5), octFor(fp, 5, 7), 2, 0.5)
 		c := RGB(0.6, 0.45, 0.32).Mul(1 + 0.3*n)
-		heart := spotMask(p, []spot{{25, 175, 15}, {8, 200, 17}}, 0.3)
+		heart := spotMask(p, plutoHeart)
 		c = c.Lerp(RGB(0.9, 0.85, 0.8), heart)
 		if lat > -25 && lat < 8 && lon > 15 && lon < 160 {
 			c = c.Lerp(RGB(0.18, 0.08, 0.05), smoothstep(8, 0, lat)*smoothstep(-25, -15, lat)*0.85)

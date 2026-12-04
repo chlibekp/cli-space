@@ -754,7 +754,7 @@ func (g *Game) navKey(ev Event) {
 		g.NavSel = min(len(g.navItems)-1, g.NavSel+10)
 		g.skipHeader(1)
 	case "enter", "tab":
-		if g.NavSel < len(g.navItems) && g.navItems[g.NavSel].b != nil {
+		if g.NavSel >= 0 && g.NavSel < len(g.navItems) && g.navItems[g.NavSel].b != nil {
 			g.Target = g.navItems[g.NavSel].b
 			g.NavOpen = false
 			g.Msg("Target set: " + g.Target.Name + " — press B to engage quantum drive")
@@ -966,7 +966,9 @@ func (g *Game) Run(fps float64) {
 	start := time.Now()
 	last := start
 	frameDur := time.Duration(float64(time.Second) / fps)
+	beat := hangDog.beat("game loop", nil)
 	for !g.Quit {
+		beat()
 		frameStart := time.Now()
 		g.now = frameStart.Sub(start).Seconds()
 		// input
@@ -1046,6 +1048,12 @@ func (g *Game) step(dt, frameDur float64) {
 // balanceQuality switches adaptive sampling on when frames take longer than
 // the budget and off again when there is headroom, and suggests fewer pixels
 // per cell if the frame rate stays low.
+// maxRScale is the coarsest native render scale (screen pixels per rendered
+// pixel) dynamic resolution may fall back to. On a Retina display the start
+// scale alone is above 3, so the limit must leave room to go lower still
+// (a fanless laptop that throttles needs it).
+const maxRScale = 6.0
+
 func (g *Game) balanceQuality(work, budget, dt float64) {
 	if g.workEMA == 0 {
 		g.workEMA = work
@@ -1058,8 +1066,8 @@ func (g *Game) balanceQuality(work, budget, dt float64) {
 		switch {
 		case !r.Adaptive && g.workEMA > budget*0.95:
 			r.Adaptive = true
-		case g.workEMA > budget*1.1 && g.RScale < 3:
-			g.RScale = math.Min(g.RScale*1.03, 3)
+		case g.workEMA > budget*1.1 && g.RScale < maxRScale:
+			g.RScale = math.Min(g.RScale*1.03, maxRScale)
 		case g.workEMA < budget*0.6 && g.RScale > 1:
 			g.RScale = math.Max(g.RScale/1.02, 1)
 		case r.Adaptive && g.RScale <= 1 && g.workEMA < budget*0.4:
