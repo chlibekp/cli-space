@@ -943,6 +943,10 @@ func (g *Game) reentryGlow(heat float64) {
 	h := clamp(heat, 0, 1.5)
 	flick := 0.85 + 0.15*math.Sin(g.now*37)*math.Sin(g.now*23)
 	c := RGB(1.0, 0.45, 0.12).Mul(h * flick)
+	if r.gpuOn {
+		r.G.glow = c
+		return
+	}
 	for y := 0; y < r.H; y++ {
 		for x := 0; x < r.W; x++ {
 			dx := (float64(x) - r.cx) / r.cx

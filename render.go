@@ -74,6 +74,15 @@ type Renderer struct {
 	NoPost   bool   // Render leaves out glare and bloom (drawn after the interior)
 	Indoor   bool   // the camera is inside an interior
 	Skip     *Mesh  // mesh not to draw (the structure the camera is inside)
+
+	// GPU rendering (see gpuscene.go)
+	GPU   bool     // the window can draw Earth and post-processing on the GPU
+	gpuOn bool     // this frame does
+	G     gpuFrame // what the frame hands to the GPU
+	ovOn  bool     // drawing an interior overlay
+	ovTr  []Col    // overlay: how much of the picture behind shows through
+	bgFB  []Col    // overlay: the picture behind
+	bgDep []float64
 }
 
 type sunGlare struct {
@@ -148,6 +157,8 @@ func (r *Renderer) Render() {
 	}
 	r.computeExposure()
 	curGround = nil
+	r.gpuOn = r.gpuActive()
+	r.G.earth.On, r.G.ov, r.G.glow, r.G.glare = false, false, Col{}, r.G.glare[:0]
 	r.drawBackground()
 	r.drawBodies()
 	if r.QTEffect > 0.01 {
@@ -157,8 +168,7 @@ func (r *Renderer) Render() {
 	if r.NoPost {
 		return
 	}
-	r.drawGlare()
-	r.bloom()
+	r.finishPost()
 }
 
 func (r *Renderer) camAbs() Vec3 { return r.Sys.Pos.Add(r.CamPos) }
@@ -292,19 +302,29 @@ func (r *Renderer) point(v Vec3, inten float64, c Col, dist float64) {
 	c = c.Lerp(Col{1, 1, 1}, 0.45)
 	add := c.Mul(inten)
 	r.FB[i] = r.FB[i].Add(add)
+	// with the GPU drawing Earth later, points need a depth to stay in
+	// front of it (or behind)
+	z = min(z, dist)
+	put := func(j int, g Col) {
+		r.FB[j] = r.FB[j].Add(g)
+		if r.gpuOn && r.Depth[j] > z {
+			r.Depth[j] = z
+		}
+	}
+	put(i, Col{})
 	if inten > 1.2 {
 		g := c.Mul(min(inten*0.12, 3))
 		if ix > 0 {
-			r.FB[i-1] = r.FB[i-1].Add(g)
+			put(i-1, g)
 		}
 		if ix < r.W-1 {
-			r.FB[i+1] = r.FB[i+1].Add(g)
+			put(i+1, g)
 		}
 		if iy > 0 {
-			r.FB[i-r.W] = r.FB[i-r.W].Add(g)
+			put(i-r.W, g)
 		}
 		if iy < r.H-1 {
-			r.FB[i+r.W] = r.FB[i+r.W].Add(g)
+			put(i+r.W, g)
 		}
 	}
 }
@@ -335,6 +355,7 @@ type bodyCtx struct {
 	starInt   float64
 	psDir     Vec3  // direction to the parent planet (planetshine)
 	psCol     Col   // planetshine irradiance * exposure
+	nearOnly  bool  // GPU frame: trace only the nearby 3D city
 	terr      *tGen // Earth's terrain cache (nil elsewhere)
 	terrMarch bool  // rays are marched through the terrain
 	camAlt    float64
@@ -419,6 +440,15 @@ func (r *Renderer) drawBodies() {
 		bc := r.makeCtx(b, c, dist)
 		if b.Surf == SEarth {
 			r.setupGround(bc)
+			if r.gpuOn {
+				// the GPU draws Earth; the CPU only traces the nearby 3D city
+				r.fillEarth(bc)
+				gpuEarthBody = b
+				if gc := curGround; gc == nil || !gc.on3D {
+					continue
+				}
+				bc.nearOnly = true
+			}
 		}
 		// bounding box
 		boundAng := math.Asin(clamp(bound/dist, 0, 1))
@@ -449,6 +479,9 @@ func (r *Renderer) drawBodies() {
 	sort.Slice(list, func(i, j int) bool { return list[i].dist > list[j].dist })
 	for _, bc := range list {
 		r.traceBody(bc)
+	}
+	if r.gpuOn && r.G.earth.On {
+		r.hideBehindEarth()
 	}
 	// mark hidden projections (behind a nearer resolved body)
 	for b, pi := range r.Proj {
@@ -738,6 +771,9 @@ func (r *Renderer) shadePixel(bc *bodyCtx, b *Body, d Vec3, behind Col, behindDe
 	dS := Vec3{d.Dot(b.AX), d.Dot(b.AY), d.Dot(b.AZ) * bc.k}
 	oS := bc.oS
 	zf := d.Dot(r.F)
+	if bc.nearOnly {
+		return r.shadeNearOnly(bc, d, dS, zf, behind, behindDepth)
+	}
 	tS0, _, hitS := sphereHit(oS, dS, bc.R)
 	if hitS && tS0 < 0 {
 		hitS = false // inside or behind
@@ -897,6 +933,64 @@ func (r *Renderer) shadePixel(bc *bodyCtx, b *Body, d Vec3, behind Col, behindDe
 		return behind, 0, false
 	}
 	return col, depth, true
+}
+
+// shadeNearOnly traces just the nearby 3D city and ground (GPU frames: the
+// GPU draws the rest of Earth and the haze over these pixels).
+func (r *Renderer) shadeNearOnly(bc *bodyCtx, d, dS Vec3, zf float64, behind Col, behindDepth float64) (Col, float64, bool) {
+	gc := curGround
+	if gc == nil || !gc.on3D || gc.b != bc.b {
+		return behind, 0, false
+	}
+	oS := bc.oS
+	lim := gc.maxT / 1000
+	tg := math.Inf(1)
+	tS0, _, hitS := sphereHit(oS, dS, bc.R)
+	if hitS && tS0 > 0 {
+		tg = tS0 * 1000
+		lim = min(lim, tS0)
+	}
+	if bc.terrMarch {
+		tr := bc.terr.ray(oS, dS, bc.R, bc.k, r.pixAng)
+		if tt, ok := tr.march(0, lim); ok {
+			tg = tt * 1000
+		}
+	}
+	var h gHit
+	if !gc.trace(d, tg, &h) {
+		return behind, 0, false
+	}
+	dep := h.t / 1000 * zf
+	if dep > behindDepth {
+		return behind, 0, false
+	}
+	return r.shadeNear(gc, d, &h), dep, true
+}
+
+// gpuEarthBody is the body the GPU draws this frame.
+var gpuEarthBody *Body
+
+// hideBehindEarth marks projected points behind Earth (drawn on the GPU, so
+// not in the depth buffer).
+func (r *Renderer) hideBehindEarth() {
+	b := gpuEarthBody
+	e := &r.G.earth
+	for o, pi := range r.Proj {
+		if o == b || !pi.On || pi.Hidden {
+			continue
+		}
+		d := o.Pos.Sub(r.CamPos)
+		dist := d.Len()
+		if dist <= 0 {
+			continue
+		}
+		d = d.Mul(1 / dist)
+		dS := Vec3{d.Dot(b.AX), d.Dot(b.AY), d.Dot(b.AZ) * e.K}
+		if t0, _, ok := sphereHit(e.OS, dS, e.R); ok && t0 > 0 && t0 < dist {
+			pi.Hidden = true
+			r.Proj[o] = pi
+		}
+	}
 }
 
 func (r *Renderer) shadeSurface(bc *bodyCtx, b *Body, oS, dS, d Vec3, t float64) Col {
@@ -1350,6 +1444,33 @@ func (r *Renderer) sunVisibility(p Vec3) float64 {
 // Sun glare, bloom and effects
 
 func (r *Renderer) drawGlare() {
+	r.glareSources()
+	if len(r.SunScreen) == 0 {
+		return
+	}
+	r.parallel(r.H, func(y0, y1 int) {
+		for py := y0; py < y1; py++ {
+			for px := 0; px < r.W; px++ {
+				d := r.rayDir(float64(px)+0.5, float64(py)+0.5)
+				idx := py*r.W + px
+				for _, g := range r.SunScreen {
+					cosA := d.Dot(g.dir)
+					if cosA < 0.3 {
+						continue
+					}
+					a := math.Acos(clamp(cosA, -1, 1))
+					aa := max(a, g.ang)
+					k := math.Pow(max(g.ang, 0.0005)/aa, 1.6) * 1.5
+					k += 0.02 * math.Exp(-a*6)
+					r.FB[idx] = r.FB[idx].Add(g.col.Mul(k * min(g.inten, 30) * 0.6))
+				}
+			}
+		}
+	})
+}
+
+// glareSources finds the stars whose glare shows, and how strongly.
+func (r *Renderer) glareSources() {
 	r.SunScreen = r.SunScreen[:0]
 	cam := r.CamPos
 	for _, st := range r.Sys.Bodies {
@@ -1380,28 +1501,6 @@ func (r *Renderer) drawGlare() {
 		}
 		r.SunScreen = append(r.SunScreen, sunGlare{x: x, y: y, ang: ang, inten: inten * vis, col: Blackbody(st.Temp), front: front, dir: dir})
 	}
-	if len(r.SunScreen) == 0 {
-		return
-	}
-	r.parallel(r.H, func(y0, y1 int) {
-		for py := y0; py < y1; py++ {
-			for px := 0; px < r.W; px++ {
-				d := r.rayDir(float64(px)+0.5, float64(py)+0.5)
-				idx := py*r.W + px
-				for _, g := range r.SunScreen {
-					cosA := d.Dot(g.dir)
-					if cosA < 0.3 {
-						continue
-					}
-					a := math.Acos(clamp(cosA, -1, 1))
-					aa := max(a, g.ang)
-					k := math.Pow(max(g.ang, 0.0005)/aa, 1.6) * 1.5
-					k += 0.02 * math.Exp(-a*6)
-					r.FB[idx] = r.FB[idx].Add(g.col.Mul(k * min(g.inten, 30) * 0.6))
-				}
-			}
-		}
-	})
 }
 
 func (r *Renderer) starVisible(st *Body, dir Vec3, dist float64) float64 {

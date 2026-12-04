@@ -176,6 +176,18 @@ or start with `-cells`. Window keys:
 | `F11`, `Alt+Enter`, `Ctrl+Cmd+F` | fullscreen |
 | `Cmd+Q`, `Esc Esc` | quit |
 
+**GPU rendering.** In the window, Earth is drawn on the graphics card: the
+atmosphere, clouds, night lights, the textured surface and the terrain
+(ray-marched through the same height cache the CPU uses, with soft mountain
+shadows). It is drawn at close to screen resolution, so the planet stays
+sharp even when the rest of the picture is traced at a lower one. Bloom,
+light streaks, sun glare, tone mapping and the colour grade run on the GPU
+too. The CPU still draws the stars, ships, stations, interiors and the nearby
+3D city, and hands them over with a depth buffer, so the two parts are
+combined by distance. The GPU resolution adapts to keep the window at the
+display rate. Set `CLISPACE_DEBUG=cpu` to draw everything on the CPU as
+before, for comparison (the terminal and `-shot` always use the CPU).
+
 Held keys work exactly (press and release are both seen), so flying feels
 smoother than in most terminals. Rendering runs on its own thread, and the
 window keeps reading keys at the display rate even when a frame is slow.

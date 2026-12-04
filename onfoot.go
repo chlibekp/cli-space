@@ -636,6 +636,7 @@ func (g *Game) renderIndoor(in *Interior, hp Vec3, hq Quat, eye Vec3, lq Quat, s
 	r.Skip = skip
 	r.Render()
 	v := &IView{In: in, Eye: eye, R: lq.Right(), F: lq.Fwd(), U: lq.Up(), T: g.now, Reflect: !r.Adaptive}
+	r.beginOverlay()
 	r.drawInterior(v)
 	// craft parked in hangars
 	for _, hs := range in.Hangar {
@@ -645,8 +646,8 @@ func (g *Game) renderIndoor(in *Interior, hp Vec3, hq Quat, eye Vec3, lq Quat, s
 		mp := hp.Add(hq.Rotate(lp.Mul(0.001))).Sub(pos)
 		r.drawMesh(MeshInst{M: hs.Mesh, Pos: mp, Q: q, Scale: 0.001, Lit: 1, Indoor: true, KeyDir: hq.Up().Add(hq.Right().Mul(0.3)).Norm(), NoLights: false})
 	}
-	r.drawGlare()
-	r.bloom()
+	r.endOverlay()
+	r.finishPost()
 	r.Indoor = false
 	r.NoPost = false
 	r.Skip = nil

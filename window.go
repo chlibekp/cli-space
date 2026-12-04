@@ -55,6 +55,9 @@ type winFrame struct {
 	native   bool
 	scene    []byte
 	scW, scH int
+	// GPU frames: the CPU's part of the picture and what the GPU adds
+	gpu bool
+	gf  gpuFrame
 }
 
 // winInput is what the window collected since the game's last frame.
@@ -91,6 +94,8 @@ type winApp struct {
 	layer   *ebiten.Image
 	sceneI  *ebiten.Image
 	up      upscaler
+	gs      gpuState
+	gpuOut  *ebiten.Image // the GPU's picture of the current frame
 	atlasI  *ebiten.Image
 	cur     *winFrame
 	idx     []uint16
@@ -188,7 +193,10 @@ func (a *winApp) Draw(screen *ebiten.Image) {
 			a.layer = ebiten.NewImage(f.lw, f.lh)
 		}
 		a.layer.WritePixels(f.pix)
-		if f.native {
+		if f.native && f.gpu {
+			gw, gh := a.gs.size(a.sw, a.sh)
+			a.gpuOut = a.gs.render(&f.gf, gw, gh)
+		} else if f.native {
 			if a.sceneI == nil || a.sceneI.Bounds().Dx() != f.scW || a.sceneI.Bounds().Dy() != f.scH {
 				if a.sceneI != nil {
 					a.sceneI.Deallocate()
@@ -216,16 +224,30 @@ func (a *winApp) Draw(screen *ebiten.Image) {
 		a.mu.Unlock()
 		return
 	}
-	if f.native && a.sceneI != nil {
-		k := float64(a.sw) / float64(f.scW)
-		grain := 0.0
-		if Post.On {
-			grain = 0.05 * (1 - min(1, float64(f.scW*f.scW)/(1400*1400)))
+	a.gs.init()
+	if f.native {
+		img := a.sceneI
+		if f.gpu {
+			img = a.gpuOut
+			a.gs.adapt()
 		}
-		if k < 1.05 || !a.up.draw(screen, a.sceneI, clamp((k-1)*0.25, 0, 0.35), smoothstep(1.2, 2.2, k), grain) {
-			op := &ebiten.DrawImageOptions{Filter: ebiten.FilterLinear}
-			op.GeoM.Scale(float64(a.sw)/float64(f.scW), float64(a.sh)/float64(f.scH))
-			screen.DrawImage(a.sceneI, op)
+		if img != nil {
+			iw, ih := img.Bounds().Dx(), img.Bounds().Dy()
+			k := float64(a.sw) / float64(iw)
+			grain := 0.0
+			if Post.On {
+				grain = 0.05 * (1 - min(1, float64(iw*iw)/(1400*1400)))
+			}
+			// the GPU picture is already near screen size: less sharpening
+			sharp, edge := clamp((k-1)*0.25, 0, 0.35), smoothstep(1.2, 2.2, k)
+			if f.gpu {
+				sharp, edge = sharp*0.5, edge*0.5
+			}
+			if k < 1.05 || !a.up.draw(screen, img, sharp, edge, grain) {
+				op := &ebiten.DrawImageOptions{Filter: ebiten.FilterLinear}
+				op.GeoM.Scale(float64(a.sw)/float64(iw), float64(a.sh)/float64(ih))
+				screen.DrawImage(img, op)
+			}
 		}
 	}
 	op := &ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
@@ -291,6 +313,7 @@ func (a *winApp) gameLoop() {
 		}
 		dt := clamp(frameStart.Sub(last).Seconds(), 1e-3, 0.1)
 		last = frameStart
+		g.R.GPU = g.T.Native && a.gs.ready.Load() && !a.gs.bad
 		g.step(dt, a.frameDur)
 		a.mouseOn.Store(g.T.Mouse)
 		a.footOn.Store(g.Foot != nil && g.Foot.Menu == 0 && !g.NavOpen && !g.HelpOpen)
@@ -353,10 +376,15 @@ func (a *winApp) buildNative() {
 	a.mu.Unlock()
 	f.native = true
 	f.scW, f.scH = g.R.W, g.R.H
-	if len(f.scene) != f.scW*f.scH*4 {
-		f.scene = make([]byte, f.scW*f.scH*4)
+	f.gpu = g.R.gpuOn
+	if f.gpu {
+		gpuFill(g.R, &f.gf)
+	} else {
+		if len(f.scene) != f.scW*f.scH*4 {
+			f.scene = make([]byte, f.scW*f.scH*4)
+		}
+		tonemapRGBA(g.R.FB, g.R.W, g.R.H, f.scene)
 	}
-	tonemapRGBA(g.R.FB, g.R.W, g.R.H, f.scene)
 	lw, lh := cols*2, rows*12
 	if len(f.pix) != lw*lh*4 {
 		f.pix = make([]byte, lw*lh*4)

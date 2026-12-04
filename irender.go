@@ -32,8 +32,14 @@ func (r *Renderer) drawInterior(v *IView) {
 				sy := (r.cy - float64(py) - 0.5) * r.Aspect / r.scale
 				d := v.F.Add(v.R.Mul(sx)).Add(v.U.Mul(sy)).Norm()
 				i := py*r.W + px
-				c, t, opaque := v.shadeRay(v.In, v.Eye, d, 0, r.FB[i])
-				r.FB[i] = c
+				acc, tr, t, opaque := v.shadeRayT(v.In, v.Eye, d, 0)
+				if r.ovOn {
+					// GPU: the space picture is composited behind on the GPU
+					r.FB[i] = acc
+					r.ovTr[i] = tr
+				} else {
+					r.FB[i] = acc.Add(r.FB[i].MulC(tr))
+				}
 				r.IMask[i] = opaque
 				if opaque {
 					r.Depth[i] = t * 0.001 * d.Dot(v.F)
@@ -48,6 +54,13 @@ var glassTint = RGB(0.82, 0.88, 0.9)
 // shadeRay follows a ray through see-through boxes and portals and returns the
 // colour, the distance to the first opaque surface and whether there was one.
 func (v *IView) shadeRay(in *Interior, o, d Vec3, depth int, behind Col) (Col, float64, bool) {
+	acc, trans, t, opaque := v.shadeRayT(in, o, d, depth)
+	return acc.Add(behind.MulC(trans)), t, opaque
+}
+
+// shadeRayT is shadeRay with the space picture left out: it returns the
+// interior's own light and how much of the picture behind shows through.
+func (v *IView) shadeRayT(in *Interior, o, d Vec3, depth int) (Col, Col, float64, bool) {
 	var acc Col
 	trans := RGB(1, 1, 1)
 	skip := int32(-1)
@@ -55,7 +68,7 @@ func (v *IView) shadeRay(in *Interior, o, d Vec3, depth int, behind Col) (Col, f
 	for seg := 0; seg < 8; seg++ {
 		h, ok := in.trace(o, d, 1e-4, 5000, skip, false)
 		if !ok {
-			return acc.Add(behind.MulC(trans)), 0, false
+			return acc, trans, 0, false
 		}
 		b := &in.Boxes[h.box]
 		p := o.Add(d.Mul(h.t))
@@ -93,9 +106,9 @@ func (v *IView) shadeRay(in *Interior, o, d Vec3, depth int, behind Col) (Col, f
 			continue
 		}
 		c := v.shadeSurface(in, h, b, p, d, depth)
-		return acc.Add(c.MulC(trans)), travelled, true
+		return acc.Add(c.MulC(trans)), Col{}, travelled, true
 	}
-	return acc.Add(behind.MulC(trans)), 0, false
+	return acc, trans, 0, false
 }
 
 func holoPattern(b *IBox, p Vec3, t float64) Col {
