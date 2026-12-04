@@ -567,14 +567,16 @@ func (b *IB) plant(x, y, floor, s float64) {
 
 // cutFloor makes a hole lo..hi (x, y) in the floor slabs whose top is at z,
 // splitting them around it.
+// Boxes keep their indices (doors and buttons refer to boxes by index): a cut
+// box is replaced in place by its first piece, or by a hidden sliver.
 func (b *IB) cutFloor(lo, hi Vec3, z float64) {
-	var keep []IBox
-	var add []IBox
-	for _, bx := range b.in.Boxes {
-		if math.Abs(bx.Max.Z-z) > 1e-6 || bx.Max.Z-bx.Min.Z > wallT+1e-6 || bx.Max.X <= lo.X || bx.Min.X >= hi.X || bx.Max.Y <= lo.Y || bx.Min.Y >= hi.Y {
-			keep = append(keep, bx)
+	n := len(b.in.Boxes)
+	for i := 0; i < n; i++ {
+		bx := b.in.Boxes[i]
+		if bx.Door >= 0 || math.Abs(bx.Max.Z-z) > 1e-6 || bx.Max.Z-bx.Min.Z > wallT+1e-6 || bx.Max.X <= lo.X || bx.Min.X >= hi.X || bx.Max.Y <= lo.Y || bx.Min.Y >= hi.Y {
 			continue
 		}
+		var add []IBox
 		piece := func(x0, y0, x1, y1 float64) {
 			if x1-x0 > 1e-6 && y1-y0 > 1e-6 {
 				p := bx
@@ -586,8 +588,18 @@ func (b *IB) cutFloor(lo, hi Vec3, z float64) {
 		piece(bx.Min.X, hi.Y, bx.Max.X, bx.Max.Y)
 		piece(bx.Min.X, math.Max(lo.Y, bx.Min.Y), lo.X, math.Min(hi.Y, bx.Max.Y))
 		piece(hi.X, math.Max(lo.Y, bx.Min.Y), bx.Max.X, math.Min(hi.Y, bx.Max.Y))
+		if len(add) == 0 {
+			// wholly inside the hole: shrink to an invisible sliver under the floor
+			p := bx
+			p.Min = V(lo.X, lo.Y, z-wallT)
+			p.Max = p.Min.Add(V(1e-4, 1e-4, 1e-4))
+			p.Flags |= FNoCollide | FNoShadow
+			b.in.Boxes[i] = p
+			continue
+		}
+		b.in.Boxes[i] = add[0]
+		b.in.Boxes = append(b.in.Boxes, add[1:]...)
 	}
-	b.in.Boxes = append(keep, add...)
 }
 
 func (b *IB) table(x0, y0, x1, y1, floor float64, col Col) {

@@ -210,6 +210,12 @@ func (in *Interior) Build() {
 	}
 	in.build(0, n)
 	in.lo, in.hi = in.nodes[0].lo, in.nodes[0].hi
+	// doors find their boxes again (builders may have rearranged the list)
+	for i := range in.Boxes {
+		if k := in.Boxes[i].Door; k >= 0 {
+			in.Doors[k].Box = i
+		}
+	}
 	for _, d := range in.Doors {
 		b := &in.Boxes[d.Box]
 		d.Closed = [2]Vec3{b.Min, b.Max}

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"sort"
 )
 
 // ---------------------------------------------------------------------------
@@ -133,7 +134,7 @@ func BuildShipInterior(spec *ShipSpec) *Interior {
 			ops = append(ops, Opening{Wall: 1, C: (lo.Y + hi.Y) / 2, W: s.Len * 0.7, H: (hi.Z - lo.Z) * 0.75, Kind: OpHole})
 		}
 		b.room(secNames[s.Kind], lo, hi, st, skip, ops...)
-		b.furnish(s, lo, hi, L, i == 0)
+		b.furnish(s, lo, hi, L, i == 0, i == L.AirSec)
 		// bulkhead to the next section
 		if i+1 < len(rooms) {
 			nx := rooms[i+1]
@@ -141,7 +142,7 @@ func BuildShipInterior(spec *ShipSpec) *Interior {
 			hz := math.Max(hi.Z, nx.hi.Z)
 			wlo := V(-wl, lo.Y, fl)
 			whi := V(wl, hi.Y, hz)
-			b.wall(2, wlo, whi, st, []Opening{{Wall: 2, C: 0, W: 1.6, H: 2.25, Kind: OpDoor, Name: secNames[nx.s.Kind]}})
+			b.wall(2, wlo, whi, st, []Opening{{Wall: 2, C: 0, W: bulkDoorW(hi.X-lo.X, nx.hi.X-nx.lo.X), H: 2.25, Kind: OpDoor, Name: secNames[nx.s.Kind]}})
 			sc := RGB(0.6, 0.85, 1.0)
 			b.sign(V(0, lo.Y, fl+2.62), V(0, 1, 0), secNames[nx.s.Kind], 0.16, sc)
 			b.sign(V(0, lo.Y-wallT, fl+2.62), V(0, -1, 0), secNames[s.Kind], 0.16, sc)
@@ -175,8 +176,18 @@ func BuildShipInterior(spec *ShipSpec) *Interior {
 	return b.finish()
 }
 
-// furnish fills a section with props for its role.
-func (b *IB) furnish(s Section, lo, hi Vec3, L *ShipLayout, bow bool) {
+// bulkDoorW is the width of the door between sections w0 and w1 wide.
+func bulkDoorW(w0, w1 float64) float64 {
+	return clamp(math.Min(w0, w1)*0.5, 1.1, 1.6)
+}
+
+// doorClear is how far in front of a bulkhead door the floor is kept free.
+const doorClear = 1.3
+
+// furnish fills a section with props for its role. Furniture keeps clear of
+// the bulkhead doors (centred on x = 0 at both ends) and, in the airlock
+// section, of the inner airlock door on the port wall.
+func (b *IB) furnish(s Section, lo, hi Vec3, L *ShipLayout, bow, air bool) {
 	in := b.in
 	fl := lo.Z
 	w := hi.X - lo.X
@@ -253,15 +264,22 @@ func (b *IB) furnish(s Section, lo, hi Vec3, L *ShipLayout, bow bool) {
 		b.item(ItemConsole, V(w/2-0.6, lo.Y+1.2, fl+1.0), 1.2, "Ship systems console", 0)
 		b.light(V(0, cy, fl+2.2), RGB(0.3, 0.8, 1.0).Mul(1.2), 6, 0.6)
 	case SecCabin:
-		b.bunk(hi.X-0.95, lo.Y+0.3, hi.X-0.05, lo.Y+2.3, fl, RGB(0.25, 0.3, 0.4))
-		b.item(ItemBed, V(hi.X-0.5, lo.Y+1.3, fl+0.8), 1.2, "Rest in the bunk (skip 1 hour)", 0)
-		b.lockers(lo.X+0.05, hi.Y-1.4, lo.X+0.55, hi.Y-0.1, fl, 2.0, RGB(0.35, 0.38, 0.4))
-		// galley counter
-		b.add(V(hi.X-0.65, hi.Y-1.6, fl), V(hi.X-0.05, hi.Y-0.1, fl+0.9), MatPaint, RGB(0.6, 0.6, 0.6))
-		b.add(V(hi.X-0.68, hi.Y-1.63, fl+0.9), V(hi.X-0.02, hi.Y-0.07, fl+0.94), MatMetal, RGB(0.5, 0.5, 0.52))
-		b.item(ItemVend, V(hi.X-0.4, hi.Y-0.8, fl+1.0), 1.0, "Make a coffee", 0)
-		b.item(ItemConsole, V(lo.X+0.3, lo.Y+1.0, fl+1.2), 1.0, "Ship systems console", 0)
-		b.console(lo.X+0.05, lo.Y+0.4, lo.X+0.6, lo.Y+1.6, fl, V(1, 0, 0), scrBlue)
+		// a narrow cabin: an aisle down the middle from door to door, the
+		// airlock on the port side amidships. Starboard: the bunk aft and a
+		// galley counter across from the airlock. Port: lockers aft, the
+		// systems console forward.
+		bunkW := math.Min(0.75, w/2-0.5)
+		b.bunk(hi.X-0.05-bunkW, lo.Y+0.15, hi.X-0.05, lo.Y+2.05, fl, RGB(0.25, 0.3, 0.4))
+		b.item(ItemBed, V(hi.X-0.4, lo.Y+1.1, fl+0.8), 1.2, "Rest in the bunk (skip 1 hour)", 0)
+		b.lockers(lo.X+0.05, lo.Y+0.2, lo.X+0.45, cy-0.9, fl, 2.0, RGB(0.35, 0.38, 0.4))
+		g0, g1 := lo.Y+2.25, math.Min(hi.Y-doorClear, lo.Y+3.6)
+		b.add(V(hi.X-0.5, g0, fl), V(hi.X-0.05, g1, fl+0.9), MatPaint, RGB(0.6, 0.6, 0.6))
+		b.add(V(hi.X-0.53, g0-0.03, fl+0.9), V(hi.X-0.02, g1+0.03, fl+0.94), MatMetal, RGB(0.5, 0.5, 0.52))
+		b.emissive(V(hi.X-0.06, g0+0.1, fl+1.3), V(hi.X-0.05, g1-0.1, fl+1.7), MatScreen, scrAmber)
+		b.item(ItemVend, V(hi.X-0.3, (g0+g1)/2, fl+1.0), 1.0, "Make a coffee", 0)
+		c0 := math.Max(cy+0.9, hi.Y-doorClear-0.2)
+		b.console(lo.X+0.05, c0, lo.X+0.45, math.Min(c0+1.1, hi.Y-0.1), fl, V(1, 0, 0), scrBlue)
+		b.item(ItemConsole, V(lo.X+0.3, c0+0.5, fl+1.2), 1.0, "Ship systems console", 0)
 	case SecQuarters:
 		n := int((s.Len - 1) / 2.2)
 		for k := 0; k < n; k++ {
@@ -279,19 +297,34 @@ func (b *IB) furnish(s Section, lo, hi Vec3, L *ShipLayout, bow bool) {
 			b.item(ItemBed, V(w/2-0.5, y0+1, fl+0.8), 1.2, "Rest in the bunk (skip 1 hour)", 0)
 		}
 	case SecMess:
-		// galley along the back wall
-		b.add(V(lo.X+0.3, lo.Y+0.05, fl), V(hi.X-0.3, lo.Y+0.75, fl+0.9), MatPaint, RGB(0.55, 0.55, 0.55))
-		b.add(V(lo.X+0.28, lo.Y+0.03, fl+0.9), V(hi.X-0.28, lo.Y+0.78, fl+0.95), MatMetal, RGB(0.6, 0.6, 0.62))
-		b.add(V(lo.X+0.3, lo.Y+0.05, fl+1.5), V(hi.X-0.3, lo.Y+0.45, fl+2.1), MatPanel, RGB(0.6, 0.6, 0.6))
-		b.emissive(V(lo.X+0.3, lo.Y+0.46, fl+1.45), V(hi.X-0.3, lo.Y+0.5, fl+1.5), MatLight, RGB(1, 0.85, 0.6).Mul(0.6))
-		b.light(V(0, lo.Y+0.8, fl+1.3), RGB(1, 0.85, 0.6).Mul(1.2), 4, 0.3)
-		b.item(ItemVend, V(0, lo.Y+0.9, fl+1.0), 1.4, "Grab a meal from the galley", 0)
+		// galley along the back wall, either side of the door aft
+		gx := 1.25
+		for _, sx := range []float64{-1, 1} {
+			x0, x1 := sx*gx, sx*(w/2-0.3)
+			if math.Abs(x1)-math.Abs(x0) < 0.8 {
+				continue
+			}
+			a, c := math.Min(x0, x1), math.Max(x0, x1)
+			b.add(V(a, lo.Y+0.05, fl), V(c, lo.Y+0.75, fl+0.9), MatPaint, RGB(0.55, 0.55, 0.55))
+			b.add(V(a-0.02, lo.Y+0.03, fl+0.9), V(c+0.02, lo.Y+0.78, fl+0.95), MatMetal, RGB(0.6, 0.6, 0.62))
+			b.add(V(a, lo.Y+0.05, fl+1.5), V(c, lo.Y+0.45, fl+2.1), MatPanel, RGB(0.6, 0.6, 0.6))
+			b.emissive(V(a, lo.Y+0.46, fl+1.45), V(c, lo.Y+0.5, fl+1.5), MatLight, RGB(1, 0.85, 0.6).Mul(0.6))
+			b.last().Flags |= FNoCollide
+			b.light(V((a+c)/2, lo.Y+0.8, fl+1.3), RGB(1, 0.85, 0.6).Mul(0.8), 4, 0.3)
+			b.item(ItemVend, V((a+c)/2, lo.Y+0.9, fl+1.0), 1.4, "Grab a meal from the galley", 0)
+		}
 		nt := max(1, int((s.Len-2.5)/2.6))
 		for k := 0; k < nt; k++ {
 			y := lo.Y + 2.2 + float64(k)*2.6
+			if y+0.6 > hi.Y-doorClear {
+				break
+			}
 			for _, x := range []float64{-w / 4, w / 4} {
 				if w < 4 && x < 0 {
 					continue
+				}
+				if air && x < 0 && math.Abs(y-cy) < 1.9 {
+					continue // keep the way to the airlock clear
 				}
 				b.table(x-0.6, y-0.5, x+0.6, y+0.5, fl, RGB(0.35, 0.22, 0.12))
 				b.chair(x-0.95, y, fl, V(1, 0, 0), RGB(0.5, 0.15, 0.1))
@@ -348,8 +381,12 @@ func (b *IB) furnish(s Section, lo, hi Vec3, L *ShipLayout, bow bool) {
 		b.add(V(1.0, lo.Y, fl), V(1.1, hi.Y, fl+0.01), MatHazard, RGB(1, 1, 1))
 		b.last().Flags |= FNoCollide
 	case SecEngine:
-		// reactor column in the centre behind a glass shield
+		// reactor column in the centre behind a glass shield (small ships:
+		// against the aft wall, so the door has room)
 		r := math.Min(1.2, w/6)
+		if w < 4 {
+			cy = lo.Y + r + 0.45
+		}
 		b.add(V(-r-0.3, cy-r-0.3, fl), V(r+0.3, cy+r+0.3, fl+0.4), MatMetal, RGB(0.25, 0.25, 0.27))
 		b.add(V(-r-0.3, cy-r-0.3, hi.Z-0.5), V(r+0.3, cy+r+0.3, hi.Z), MatMetal, RGB(0.25, 0.25, 0.27))
 		ri := b.add(V(-r*0.6, cy-r*0.6, fl+0.4), V(r*0.6, cy+r*0.6, hi.Z-0.5), MatReactor, RGB(0, 0, 0))
@@ -366,11 +403,20 @@ func (b *IB) furnish(s Section, lo, hi Vec3, L *ShipLayout, bow bool) {
 			col := []Col{RGB(0.55, 0.15, 0.1), RGB(0.12, 0.3, 0.55), RGB(0.5, 0.45, 0.1), RGB(0.3, 0.3, 0.32)}[k]
 			b.pipeRun(V(x, lo.Y, hi.Z-0.25), V(x, hi.Y, hi.Z-0.25), 0.1, col)
 		}
+		if w < 4 {
+			// wall-mounted consoles either side of the reactor
+			for _, sx := range []float64{-1, 1} {
+				x := sx * (w/2 - 0.22)
+				b.console(x-0.17, lo.Y+0.15, x+0.17, cy+r+0.2, fl, V(-sx, 0, 0), []Col{scrAmber, scrGreen}[int(sx+1)/2])
+			}
+			b.item(ItemConsole, V(w/2-0.3, cy, fl+1.0), 1.3, "Engineering: ship systems", 0)
+			break
+		}
 		for _, sx := range []float64{-1, 1} {
 			x := sx * (w/2 - 0.5)
 			b.console(x-0.4, lo.Y+0.4, x+0.4, lo.Y+1.6, fl, V(-sx, 0, 0), scrAmber)
-			b.add(V(x-0.4, hi.Y-1.6, fl), V(x+0.4, hi.Y-0.3, fl+1.8), MatPanel, RGB(0.4, 0.38, 0.3))
-			b.emissive(V(x-sx*0.41-0.01, hi.Y-1.4, fl+1.2), V(x-sx*0.41+0.01, hi.Y-0.5, fl+1.6), MatScreen, scrGreen)
+			b.add(V(x-0.4, hi.Y-doorClear-1.3, fl), V(x+0.4, hi.Y-doorClear, fl+1.8), MatPanel, RGB(0.4, 0.38, 0.3))
+			b.emissive(V(x-sx*0.41-0.01, hi.Y-doorClear-1.1, fl+1.2), V(x-sx*0.41+0.01, hi.Y-doorClear-0.2, fl+1.6), MatScreen, scrGreen)
 		}
 		b.item(ItemConsole, V(w/2-0.6, lo.Y+1.0, fl+1.0), 1.3, "Engineering: ship systems", 0)
 		b.item(ItemConsole, V(-w/2+0.6, lo.Y+1.0, fl+1.0), 1.3, "Engineering: ship systems", 0)
@@ -480,7 +526,7 @@ func stationGeometry(kind int) stationGeom {
 	switch kind {
 	case 0:
 		return stationGeom{hubR: 45, hubHalf: 160, hallW: 18, hallLen: 150, floor: -4, ceil: 7, pier: -1, pierLen: 760,
-			gates:     []gateDef{{30, 1, 45, "A1"}, {75, 1, 60, "A2"}, {165, 1, 120, "A3"}, {30, -1, 45, "B1"}, {95, -1, 140, "B2"}, {165, -1, 45, "B3"}},
+			gates:     []gateDef{{30, 1, 45, "A1"}, {75, 1, 60, "A2"}, {125, 1, 120, "A3"}, {30, -1, 45, "B1"}, {95, -1, 140, "B2"}, {135, -1, 45, "B3"}},
 			pierGates: []gateDef{{-460, -1, 300, "C1"}, {-600, 1, 700, "C2"}, {-760, -1, 160, "C3"}},
 			keep: [][2]Vec3{{V(-460, -10, -10), V(460, 10, 10)}, {V(-10, -10, -460), V(10, 10, 460)},
 				{V(-390, -250, -70), V(390, -230, 70)}, {V(-390, 230, -70), V(390, 250, 70)}}}
@@ -625,18 +671,41 @@ func BuildStation(body *Body) *StationInfo {
 		ps.Accent = RGB(0.75, 0.45, 0.08)
 		b.room("Capital Pier", plo, phi, ps, skip, pops...)
 		// moving walkways: outbound on the left, inbound on the right
+		// they stop short of each berth so you can step off at the gate
+		var cuts [][2]float64
+		gys := make([]float64, 0, len(G.pierGates))
+		for _, gd := range G.pierGates {
+			gys = append(gys, gd.y)
+		}
+		sort.Float64s(gys)
+		cy0 := plo.Y + 6
+		for _, gy := range gys {
+			cuts = append(cuts, [2]float64{cy0, gy - 7})
+			cy0 = gy + 7
+		}
+		cuts = append(cuts, [2]float64{cy0, phi.Y - 6})
 		for _, sx := range []float64{-1, 1} {
-			b.add(V(sx*0.4, plo.Y, fl), V(sx*2.4, phi.Y, fl+0.06), MatRubber, RGB(0.06, 0.06, 0.07))
-			b.last().Flags |= FNoCollide
-			for _, e := range []float64{0.4, 2.4} {
-				b.emissive(V(sx*e-0.03, plo.Y, fl+0.06), V(sx*e+0.03, phi.Y, fl+0.08), MatLight, RGB(0.2, 0.6, 1.0).Mul(0.6))
-				b.last().Flags |= FNoCollide
-			}
 			dir := s
 			if sx > 0 {
 				dir = -s
 			}
-			si.Conv = append(si.Conv, Conveyor{V(math.Min(sx*0.4, sx*2.4), plo.Y, fl-0.1), V(math.Max(sx*0.4, sx*2.4), phi.Y, fl+0.5), V(0, dir*7, 0)})
+			for _, c := range cuts {
+				y0, y1 := math.Min(c[0], c[1]), math.Max(c[0], c[1])
+				if y1-y0 < 10 {
+					continue
+				}
+				b.add(V(sx*0.4, y0, fl), V(sx*2.4, y1, fl+0.06), MatRubber, RGB(0.06, 0.06, 0.07))
+				b.last().Flags |= FNoCollide
+				for _, e := range []float64{0.4, 2.4} {
+					b.emissive(V(sx*e-0.03, y0, fl+0.06), V(sx*e+0.03, y1, fl+0.08), MatLight, RGB(0.2, 0.6, 1.0).Mul(0.6))
+					b.last().Flags |= FNoCollide
+				}
+				for _, e := range []float64{y0, y1 - 0.25} {
+					b.add(V(math.Min(sx*0.4, sx*2.4), e, fl), V(math.Max(sx*0.4, sx*2.4), e+0.25, fl+0.07), MatHazard, RGB(1, 1, 1))
+					b.last().Flags |= FNoCollide
+				}
+				si.Conv = append(si.Conv, Conveyor{V(math.Min(sx*0.4, sx*2.4), y0, fl-0.1), V(math.Max(sx*0.4, sx*2.4), y1, fl+0.5), V(0, dir*7, 0)})
+			}
 		}
 		b.sign(V(0, y0-s*wallT, fl+3.1), V(0, -s, 0), "CAPITAL PIER  ·  BERTHS C1–C3", 0.3, RGB(1, 0.7, 0.3))
 		for _, gd := range G.pierGates {
