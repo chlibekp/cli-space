@@ -100,6 +100,8 @@ type Ship struct {
 	autoPL   Vec3
 	autoQL   Quat
 	autoInit bool
+
+	AutoLand Lander // landing computer
 }
 
 // Pos returns the system-local position.
@@ -212,7 +214,7 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 	if s.Boosting {
 		tgt = tgt.Mul(1.15)
 	}
-	if in.Pitch == 0 && in.Roll == 0 && in.Yaw == 0 && s.QS == QIdle && !s.AutoAlign {
+	if in.Pitch == 0 && in.Roll == 0 && in.Yaw == 0 && s.QS == QIdle && !s.AutoAlign && !s.AutoLand.flying() {
 		if w, ok := s.applyHold(g, dt); ok {
 			tgt = w
 		}
@@ -227,6 +229,8 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 	s.AngVel = s.AngVel.Add(tgt.Sub(s.AngVel).Mul(k))
 	if s.QS != QIdle || s.AutoAlign {
 		s.alignTo(g, dt)
+	} else if s.AutoLand.flying() && !s.Landed {
+		s.landAttitude(dt)
 	} else if !s.Landed {
 		w := s.AngVel
 		if a := w.Len() * dt; a > 1e-9 {
@@ -269,12 +273,7 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 		bq := QFromBasis(b.AX, b.AY, b.AZ)
 		s.Q = bq.Mul(s.landQ).Norm()
 		if s.Throttle > 0.02 || in.StrafeZ > 0 {
-			s.Landed = false
-			up := s.Rel.Norm()
-			s.Rel = s.Rel.Add(up.Mul(0.003))
-			s.RelVel = s.RelVel.Add(up.Mul(0.005))
-			s.Frame = s.airVel()
-			g.Msg("Lift-off")
+			s.liftOff(g)
 		} else {
 			s.Thrust = Vec3{}
 			return
@@ -333,7 +332,8 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 				heat = max(heat, dens/atmoDensityScale(ref)*sp*sp*sp/0.4)
 			}
 		}
-		if s.Coupled {
+		auto := s.AutoLand.flying()
+		if s.Coupled && !auto {
 			hb := s.hoverBlend()
 			s.Frame = s.Frame.Add(grav.Mul(h * (1 - hb)))
 			if hb > 0 {
@@ -346,7 +346,10 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 			}
 		}
 		var aBody Vec3
-		if s.Coupled {
+		if auto {
+			want := s.landAccel(grav, drag, h)
+			aBody = Vec3{clamp(want.X, -accS, accS), clamp(want.Y, -accB, accF), clamp(want.Z, -accU, accU)}
+		} else if s.Coupled {
 			local := Vec3{in.StrafeX * vmax * 0.6, s.Throttle * vmax, in.StrafeZ * vmax * 0.6}
 			target := s.frameVel().Add(s.Q.Rotate(local))
 			err := target.Sub(s.RelVel)
@@ -382,7 +385,7 @@ func (s *Ship) Update(g *Game, in Input, dt, simDt float64) {
 		s.Gs = s.Q.Rotate(aBody).Len() * 1000 / 9.80665
 		s.RelVel = s.RelVel.Add(a.Mul(h))
 		s.Rel = s.Rel.Add(s.RelVel.Mul(h))
-		if !s.Coupled {
+		if !s.Coupled || auto {
 			s.Frame = s.RelVel
 		}
 		if s.checkGround(g) {
@@ -579,6 +582,9 @@ func (s *Ship) arrivalOffset(t *Body) float64 {
 func (s *Ship) destination(g *Game) Vec3 {
 	t := s.QTarget
 	tp := g.targetPos(t, s)
+	if l := &s.AutoLand; l.Phase == lpQuantum && t == l.Body {
+		return tp.Add(t.LocalToWorld(l.arrive))
+	}
 	if t.Kind == KCity {
 		up := t.Pos.Sub(t.Parent.Pos).Norm()
 		return tp.Add(up.Mul(60))
@@ -790,6 +796,13 @@ func (s *Ship) exitTravel(g *Game, arrived bool) {
 	}
 	s.QTarget = nil
 	s.QArrDir = Vec3{}
+	if l := &s.AutoLand; l.Phase == lpQuantum {
+		if arrived {
+			l.arrived(g, s)
+		} else {
+			g.stopLander("Landing computer off: quantum travel interrupted")
+		}
+	}
 }
 
 // sunlitArrival picks the arrival direction for planets and moons: swung from the

@@ -172,6 +172,7 @@ func (g *Game) drawHUD() {
 	g.drawPanels()
 	if !g.MapOpen && !g.HelpOpen && !g.NavOpen {
 		g.drawDockHUD()
+		g.drawLanderHUD()
 		if g.Ship.Docked != nil {
 			sd := g.Ship.Docked
 			txt := fmt.Sprintf("DOCKED  %s · gate %s     G undock   Y leave seat", sd.Body.Name, sd.Ports[g.Ship.DockPort].Name)
@@ -720,6 +721,7 @@ var helpLines = []string{
 	"DOCKING & WALKING",
 	"  G            near a station: request docking / docking computer on-off",
 	"               while docked: undock",
+	"               elsewhere: landing computer on-off (Shift+G: always)",
 	"  Y            leave the pilot seat and walk around (E on a seat to sit)",
 	"  On foot      WASD walk, mouse or arrows/IJKL look, Shift (V) run,",
 	"               Space jump, C crouch, E use doors, consoles, trams, terminals",

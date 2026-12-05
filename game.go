@@ -430,8 +430,17 @@ func (g *Game) HandleEvent(ev Event) {
 		} else {
 			g.Msg("Flight assist: DECOUPLED (Newtonian)")
 		}
-	case "g", "G":
-		g.RequestDock()
+	case "g":
+		// near a station: docking; elsewhere (or with the landing computer
+		// on): the landing computer
+		s := g.Ship
+		if s.AutoLand.On() || s.Docked == nil && s.DockReq == nil && g.nearestStation(s, 12) == nil {
+			g.ToggleLander()
+		} else {
+			g.RequestDock()
+		}
+	case "G":
+		g.ToggleLander()
 	case "f3":
 		if g.T.Native {
 			g.Msg("Render modes apply to character cells: press / first")
@@ -459,16 +468,19 @@ func (g *Game) HandleEvent(ev Event) {
 	case "p", "P":
 		g.Paused = !g.Paused
 	case "]", ".", ">":
+		g.Ship.AutoLand.manualWarp = true
 		if g.WarpIdx < len(warpLevels)-1 {
 			g.WarpIdx++
 		}
 		g.Msg(fmt.Sprintf("Time ×%s", fmtWarp(g.Warp())))
 	case "[", ",", "<":
+		g.Ship.AutoLand.manualWarp = true
 		if g.WarpIdx > 0 {
 			g.WarpIdx--
 		}
 		g.Msg(fmt.Sprintf("Time ×%s", fmtWarp(g.Warp())))
 	case "\\", "0":
+		g.Ship.AutoLand.manualWarp = true
 		g.WarpIdx = 0
 		g.Msg("Time ×1 (real time)")
 	case "+", "=":
@@ -781,13 +793,14 @@ func (g *Game) navKey(ev Event) {
 // Frame update
 
 func (g *Game) Update(dt float64) {
+	g.landerWarp()
 	simDt := dt * g.Warp()
 	if g.Paused {
 		simDt = 0
 	}
 	// slow time warp down automatically near a surface
 	s := g.Ship
-	if !g.Paused && g.WarpIdx > 0 && !s.Landed && s.QS == QIdle && s.Ref.Kind != KStar && s.Ref.Kind != KStation {
+	if !g.Paused && g.WarpIdx > 0 && !s.Landed && s.QS == QIdle && s.Ref.Kind != KStar && s.Ref.Kind != KStation && !s.AutoLand.flying() {
 		alt := s.AGL()
 		if alt < 200 && g.Warp() > 10 {
 			g.WarpIdx = 1
@@ -817,6 +830,10 @@ func (g *Game) Update(dt float64) {
 		g.updateDocking(s, in, dt)
 		s.updateSystems(g, dt, simDt)
 	default:
+		g.updateLander(in, simDt)
+		if s.AutoLand.flying() {
+			in = Input{}
+		}
 		s.Update(g, in, dt, simDt)
 		g.updateDocking(s, in, dt)
 	}

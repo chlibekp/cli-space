@@ -31,11 +31,19 @@ type landInfo struct {
 // roofBelow returns the height of the building or tree directly below a point
 // (world position relative to the body centre, km), 0 over open ground.
 func (gc *groundCtx) roofBelow(pw Vec3) float64 {
+	_, top := gc.groundAndTop(pw)
+	return top
+}
+
+// groundAndTop returns the ground height and the height of whatever stands on
+// it (building, tree) at a point (m; both the ground over open ground).
+func (gc *groundCtx) groundAndTop(pw Vec3) (float64, float64) {
 	if gc == nil || !gc.on3D || gc.blk == nil {
 		if gc != nil && gc.b != nil {
-			return gc.b.terrainAt(pw.Norm()) * 1000
+			h := gc.b.terrainAt(pw.Norm()) * 1000
+			return h, h
 		}
-		return 0
+		return 0, 0
 	}
 	d := pw.Sub(gc.G).Mul(1000)
 	e, n := d.Dot(gc.E), d.Dot(gc.N)
@@ -45,7 +53,7 @@ func (gc *groundCtx) roofBelow(pw Vec3) float64 {
 	ground := gc.terr(X, Y, 2)
 	bk := gc.block(i, j)
 	if bk == nil || bk.maxH <= 0 {
-		return ground
+		return ground, ground
 	}
 	var ry gRay
 	ry.ox, ry.oy = X, Y
@@ -53,9 +61,9 @@ func (gc *groundCtx) roofBelow(pw Vec3) float64 {
 	top := ground + 400.0
 	var h gHit
 	if gc.hitBlock(i, j, bk, &ry, top, 400, false, &h) {
-		return max(ground, top-h.t)
+		return ground, max(ground, top-h.t)
 	}
-	return ground
+	return ground, ground
 }
 
 func (g *Game) landingInfo() landInfo {

@@ -107,6 +107,17 @@ Moon is about 1.3 light-seconds away and Proxima Centauri is 4.24 light years.
   below 3 m/s) or let the docking computer do it. Once docked the airlocks are
   joined and you walk straight from the ship into the station. Several ships
   can dock at once, and you can look out of one ship's window at another.
+- **Landing computer**: target a city (`N`), aim the crosshair at the ground,
+  or target a planet or moon, then press `G` away from stations (`Shift+G`
+  anywhere, even docked). The computer undocks or climbs out of the air if it
+  has to, quantum travels to a parking orbit on the great circle through the
+  site, far enough back to brake, then flies the whole way down by itself:
+  braking with the air doing much of the work while keeping re-entry heating
+  moderate, gliding over the terrain and rooftops ahead, picking clear ground
+  next to buildings, hovering over the mark and touching down softly. Short
+  hops (say Heathrow to Paris) are flown directly. It raises the time warp
+  while coasting and drops it near the ground; any stick or throttle input
+  hands control back to you. Ships too heavy to hover on a world are refused.
 - **Your fleet**: all six ships start docked at Meridian Station. Fleet
   terminals at the gates show where each one is and bring any of them to a
   free gate.
@@ -280,7 +291,9 @@ NAVIGATION
   Tab          system map ( + / - zoom, Y re-centre )
 DOCKING & WALKING
   G            near a station: request docking, then docking computer on/off;
-               while docked: undock
+               while docked: undock; elsewhere: landing computer on/off
+  Shift+G      landing computer on/off anywhere (target a city, a world, or
+               aim at the ground first)
   Y            leave the pilot seat
 ON FOOT
   W A S D      walk                 mouse / arrows / IJKL   look
