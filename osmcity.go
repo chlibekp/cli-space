@@ -698,7 +698,8 @@ func inRings(rs [][]o2, x, y float64) bool {
 
 // edgeDist: distance to the nearest edge and the direction away from it.
 func edgeDist(rs [][]o2, x, y float64) (d, gx, gy float64) {
-	d = math.Inf(1)
+	d2 := math.Inf(1)
+	var bx, by float64
 	for _, r := range rs {
 		for i, j := 0, len(r)-1; i < len(r); j, i = i, i+1 {
 			a, b := r[j], r[i]
@@ -708,17 +709,40 @@ func edgeDist(rs [][]o2, x, y float64) (d, gx, gy float64) {
 			if l2 > 0 {
 				t = clamp(((x-a.x)*ex+(y-a.y)*ey)/l2, 0, 1)
 			}
-			qx, qy := a.x+ex*t, a.y+ey*t
-			dx, dy := x-qx, y-qy
-			if dd := math.Hypot(dx, dy); dd < d {
-				d = dd
-				if dd > 1e-6 {
-					gx, gy = dx/dd, dy/dd
-				}
+			dx, dy := x-(a.x+ex*t), y-(a.y+ey*t)
+			if dd := dx*dx + dy*dy; dd < d2 {
+				d2, bx, by = dd, dx, dy
 			}
 		}
 	}
+	d = math.Sqrt(d2)
+	if d > 1e-6 {
+		gx, gy = bx/d, by/d
+	}
 	return
+}
+
+// ringsDist tells in one pass over the edges whether (x, y) is inside the
+// rings (as inRings) and how far it is from the nearest edge (as edgeDist).
+func ringsDist(rs [][]o2, x, y float64) (in bool, d float64) {
+	d2 := math.Inf(1)
+	for _, r := range rs {
+		for i, j := 0, len(r)-1; i < len(r); j, i = i, i+1 {
+			a, b := r[i], r[j]
+			if (a.y > y) != (b.y > y) && x < (b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x {
+				in = !in
+			}
+			ex, ey := a.x-b.x, a.y-b.y
+			l2 := ex*ex + ey*ey
+			t := 0.0
+			if l2 > 0 {
+				t = clamp(((x-b.x)*ex+(y-b.y)*ey)/l2, 0, 1)
+			}
+			dx, dy := x-(b.x+ex*t), y-(b.y+ey*t)
+			d2 = min(d2, dx*dx+dy*dy)
+		}
+	}
+	return in, math.Sqrt(d2)
 }
 
 func inradius(rs [][]o2, x0, y0, x1, y1 float64) float64 {
@@ -756,6 +780,40 @@ func (b *oBld) solid(x, y, z, t, ax, ay float64) bool {
 	fr := func(v float64) float64 { v = v / p; return v - math.Floor(v) }
 	in := func(f float64) bool { return f < w || f > 1-w }
 	return in(fr(z)) || in(fr(s+z)) || in(fr(s-z)) || in(fr(s*0.5))
+}
+
+// roofIn: whether (x, y) is inside the footprint and the roof height there
+// (roofAt without the gradient, and with one pass over the edges).
+func (b *oBld) roofIn(x, y float64) (h float64, in bool) {
+	switch b.roof {
+	case 0:
+		return b.z1, inRings(b.rings, x, y)
+	case 5:
+		h, _, _ = b.roofAt(x, y)
+		return h, inRings(b.rings, x, y)
+	}
+	in, d := ringsDist(b.rings, x, y)
+	return b.roofD(d), in
+}
+
+// roofH: the roof height at (x, y), without the gradient.
+func (b *oBld) roofH(x, y float64) float64 {
+	switch b.roof {
+	case 0, 5:
+		h, _, _ := b.roofAt(x, y)
+		return h
+	}
+	d, _, _ := edgeDist(b.rings, x, y)
+	return b.roofD(d)
+}
+
+// roofD: the height of a hipped or domed roof at distance d from the eaves.
+func (b *oBld) roofD(d float64) float64 {
+	if b.roof == 4 {
+		f := clamp(d/b.dmax, 0, 1)
+		return b.eave + (b.z1-b.eave)*math.Sqrt(max(1e-4, 1-(1-f)*(1-f)))
+	}
+	return min(b.eave+b.slope*d, b.z1)
 }
 
 // roofAt: roof height over a point of the footprint and its gradient.
@@ -1264,6 +1322,9 @@ func (b *oBld) hit(ry *gRay, oh, tmin, tmax float64) (t float64, face int8, n Ve
 	if r0 >= r1 {
 		return
 	}
+	if b.roof != 4 && b.roof != 5 && !b.wallNo {
+		return b.roofTrace(ry, oh, r0, r1, t, face, n, ring, edge, s, ok)
+	}
 	steps := int(clamp((r1-r0)/0.6, 6, 40))
 	dt := (r1 - r0) / float64(steps)
 	prev := math.Inf(1)
@@ -1272,8 +1333,7 @@ func (b *oBld) hit(ry *gRay, oh, tmin, tmax float64) (t float64, face int8, n Ve
 		tt := r0 + dt*float64(k)
 		x, y := ry.ox+ry.vx*tt, ry.oy+ry.vy*tt
 		f := math.Inf(1)
-		if inRings(b.rings, x, y) {
-			rh, _, _ := b.roofAt(x, y)
+		if rh, in := b.roofIn(x, y); in {
 			f = oh + ry.vh*tt - rh
 		}
 		// a sheet (no walls) is crossed from either side
@@ -1288,7 +1348,7 @@ func (b *oBld) hit(ry *gRay, oh, tmin, tmax float64) (t float64, face int8, n Ve
 			for it := 0; it < 7; it++ {
 				mid := (lo + hi) / 2
 				mx, my := ry.ox+ry.vx*mid, ry.oy+ry.vy*mid
-				rh, _, _ := b.roofAt(mx, my)
+				rh := b.roofH(mx, my)
 				if (oh+ry.vh*mid-rh > 0) == above {
 					lo = mid
 				} else {
@@ -1311,6 +1371,63 @@ func (b *oBld) hit(ry *gRay, oh, tmin, tmax float64) (t float64, face int8, n Ve
 		prev, pt = f, tt
 	}
 	return
+}
+
+// roofTrace finds where a ray meets a hipped, gabled or mansard roof between
+// r0 and r1 (the stretch where it is between eave and ridge height). These
+// roofs rise with the distance from the eaves at a bounded slope, so the
+// height of the ray above the roof says how far it can safely go before it
+// could touch it, and the distance to the footprint how far it can go before
+// it could enter: the ray strides over open space and only takes short
+// steps close to the roof. The last arguments are the wall hit so far.
+func (b *oBld) roofTrace(ry *gRay, oh, r0, r1, t float64, face int8, n Vec3, ring, edge int, s float64, ok bool) (float64, int8, Vec3, int, int, float64, bool) {
+	hv := math.Hypot(ry.vx, ry.vy)
+	lip := math.Abs(ry.vh) + b.slope*hv // how fast the ray can close in on the roof
+	const minStep, maxStep = 0.12, 0.6
+	prev := math.Inf(1)
+	pt := r0
+	tt := r0
+	for k := 0; k < 400; k++ {
+		x, y := ry.ox+ry.vx*tt, ry.oy+ry.vy*tt
+		in, d := ringsDist(b.rings, x, y)
+		f := math.Inf(1)
+		step := maxStep
+		if in {
+			f = oh + ry.vh*tt - b.roofD(d)
+			if f > 0 {
+				step = clamp(f/lip, minStep, maxStep*8)
+			}
+		} else if hv > 0 {
+			step = clamp(d/hv, minStep, maxStep*8)
+		}
+		if f <= 0 && !math.IsInf(prev, 1) && prev > 0 {
+			// crossed the roof between pt and tt: refine
+			lo, hi := pt, tt
+			for it := 0; it < 7; it++ {
+				mid := (lo + hi) / 2
+				if oh+ry.vh*mid-b.roofH(ry.ox+ry.vx*mid, ry.oy+ry.vy*mid) > 0 {
+					lo = mid
+				} else {
+					hi = mid
+				}
+			}
+			x, y = ry.ox+ry.vx*hi, ry.oy+ry.vy*hi
+			_, gx, gy := b.roofAt(x, y)
+			return hi, 3, V(-gx, -gy, 1).Norm(), 0, 0, 0, true
+		}
+		if f <= 0 && math.IsInf(prev, 1) && k > 0 {
+			// entered the footprint already below the roof: that is a wall
+			// above the eave line (gable ends), treat as roof edge
+			_, gx, gy := b.roofAt(x, y)
+			return tt, 3, V(-gx, -gy, 1).Norm(), 0, 0, 0, true
+		}
+		if tt >= r1 {
+			break
+		}
+		prev, pt = f, tt
+		tt = min(tt+step, r1)
+	}
+	return t, face, n, ring, edge, s, ok
 }
 
 // trace finds the nearest building or tree along a pattern-space ray.

@@ -673,10 +673,14 @@ func (g *Game) renderIndoor(in *Interior, hp Vec3, hq Quat, eye Vec3, lq Quat, s
 	r.Indoor = true
 	r.NoPost = true
 	r.Skip = skip
-	r.Render()
+	// the interior first: the space picture is then traced only where it
+	// shows through windows and open doors
 	v := &IView{In: in, Eye: eye, R: lq.Right(), F: lq.Fwd(), U: lq.Up(), T: g.now, Reflect: !r.Adaptive}
+	r.setupCamera()
+	r.traceInterior(v)
+	r.Render()
 	r.beginOverlay()
-	r.drawInterior(v)
+	r.drawInterior()
 	// craft parked in hangars
 	for _, hs := range in.Hangar {
 		zmin := meshMinZ(hs.Mesh)

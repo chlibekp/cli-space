@@ -168,6 +168,8 @@ type Interior struct {
 
 	nodes  []bvhNode
 	idx    []int32
+	tnodes []bvhNode // tracing BVH over lb (long boxes cut into pieces)
+	lb     []leafBox // its leaves' boxes, in leaf order
 	baked  atomic.Bool
 	baking atomic.Bool
 	bakeMu sync.Mutex
@@ -196,6 +198,15 @@ type bvhNode struct {
 	axis        int32 // split axis (inner nodes)
 }
 
+// leafBox is a box as the tracer needs it, stored in BVH leaf order so that
+// a leaf's boxes sit together in memory.
+type leafBox struct {
+	lo, hi Vec3
+	bi     int32 // index into Boxes
+	door   bool
+	part   bool // a piece of a longer box: hits are checked on the whole box
+}
+
 func boxCentre(b *IBox) Vec3 { return b.Min.Add(b.Max).Mul(0.5) }
 
 func (in *Interior) Build() {
@@ -210,6 +221,7 @@ func (in *Interior) Build() {
 	}
 	in.build(0, n)
 	in.lo, in.hi = in.nodes[0].lo, in.nodes[0].hi
+	in.buildTrace()
 	// doors find their boxes again (builders may have rearranged the list)
 	for i := range in.Boxes {
 		if k := in.Boxes[i].Door; k >= 0 {
@@ -220,6 +232,179 @@ func (in *Interior) Build() {
 		b := &in.Boxes[d.Box]
 		d.Closed = [2]Vec3{b.Min, b.Max}
 	}
+}
+
+// maxPiece is the longest box side the tracing BVH keeps whole. Long walls,
+// floors and ceilings (a 300 m concourse floor) would make the nodes holding
+// them span whole halls, and every ray would have to visit them; cut into
+// pieces, each node bounds just a few metres and rays skip what they don't
+// pass near.
+const maxPiece = 6.0
+
+// buildTrace builds the BVH rays are traced against: every box, cut into
+// pieces no longer than maxPiece. Doors stay whole (they slide).
+func (in *Interior) buildTrace() {
+	var lbs []leafBox
+	for i := range in.Boxes {
+		b := &in.Boxes[i]
+		door := b.Door >= 0
+		e := b.Max.Sub(b.Min)
+		nx, ny, nz := 1, 1, 1
+		if !door {
+			nx = max(1, int(math.Ceil(e.X/maxPiece)))
+			ny = max(1, int(math.Ceil(e.Y/maxPiece)))
+			nz = max(1, int(math.Ceil(e.Z/maxPiece)))
+		}
+		part := nx*ny*nz > 1
+		for ix := 0; ix < nx; ix++ {
+			for iy := 0; iy < ny; iy++ {
+				for iz := 0; iz < nz; iz++ {
+					lo := V(b.Min.X+e.X*float64(ix)/float64(nx), b.Min.Y+e.Y*float64(iy)/float64(ny), b.Min.Z+e.Z*float64(iz)/float64(nz))
+					hi := V(b.Min.X+e.X*float64(ix+1)/float64(nx), b.Min.Y+e.Y*float64(iy+1)/float64(ny), b.Min.Z+e.Z*float64(iz+1)/float64(nz))
+					if ix == nx-1 {
+						hi.X = b.Max.X
+					}
+					if iy == ny-1 {
+						hi.Y = b.Max.Y
+					}
+					if iz == nz-1 {
+						hi.Z = b.Max.Z
+					}
+					lbs = append(lbs, leafBox{lo: lo, hi: hi, bi: int32(i), door: door, part: part})
+				}
+			}
+		}
+	}
+	lo := make([]Vec3, len(lbs))
+	hi := make([]Vec3, len(lbs))
+	for i := range lbs {
+		lo[i], hi[i] = lbs[i].lo, lbs[i].hi
+	}
+	nodes, order := buildBVH(lo, hi)
+	in.tnodes = nodes
+	in.lb = make([]leafBox, len(order))
+	for k, j := range order {
+		in.lb[k] = lbs[j]
+	}
+}
+
+// buildBVH builds a bounding volume hierarchy over boxes lo[i]..hi[i] with
+// the binned surface area heuristic. Leaves hold order[left:left+count];
+// an inner node's children are the next node and node left.
+func buildBVH(lo, hi []Vec3) ([]bvhNode, []int32) {
+	n := len(lo)
+	order := make([]int32, n)
+	for i := range order {
+		order[i] = int32(i)
+	}
+	if n == 0 {
+		return nil, order
+	}
+	cen := make([]Vec3, n)
+	for i := range cen {
+		cen[i] = lo[i].Add(hi[i]).Mul(0.5)
+	}
+	nodes := make([]bvhNode, 0, 2*n/4+1)
+	var build func(s, e int) int32
+	build = func(s, e int) int32 {
+		ni := int32(len(nodes))
+		nodes = append(nodes, bvhNode{})
+		inf := math.Inf(1)
+		blo, bhi := V(inf, inf, inf), V(-inf, -inf, -inf)
+		clo, chi := blo, bhi
+		for _, k := range order[s:e] {
+			blo, bhi = vmin(blo, lo[k]), vmax(bhi, hi[k])
+			clo, chi = vmin(clo, cen[k]), vmax(chi, cen[k])
+		}
+		nd := bvhNode{lo: blo, hi: bhi}
+		if e-s <= 2 {
+			nd.left, nd.count = int32(s), int32(e-s)
+			nodes[ni] = nd
+			return ni
+		}
+		const nb = 16
+		area := func(lo, hi Vec3) float64 {
+			e := hi.Sub(lo)
+			return e.X*e.Y + e.Y*e.Z + e.Z*e.X
+		}
+		bestCost, ax, split := math.Inf(1), -1, 0
+		for a := 0; a < 3; a++ {
+			c0, c1 := axisOf(clo, a), axisOf(chi, a)
+			if c1-c0 < 1e-9 {
+				continue
+			}
+			var cnt [nb]int
+			var bl, bh [nb]Vec3
+			for k := range bl {
+				bl[k], bh[k] = V(inf, inf, inf), V(-inf, -inf, -inf)
+			}
+			for _, k := range order[s:e] {
+				j := min(nb-1, int((axisOf(cen[k], a)-c0)/(c1-c0)*nb))
+				cnt[j]++
+				bl[j], bh[j] = vmin(bl[j], lo[k]), vmax(bh[j], hi[k])
+			}
+			// sweep from the right, then from the left
+			var rArea [nb]float64
+			var rCnt [nb]int
+			rl, rh, nr := V(inf, inf, inf), V(-inf, -inf, -inf), 0
+			for j := nb - 1; j > 0; j-- {
+				if cnt[j] > 0 {
+					rl, rh = vmin(rl, bl[j]), vmax(rh, bh[j])
+					nr += cnt[j]
+				}
+				rArea[j], rCnt[j] = area(rl, rh), nr
+			}
+			ll, lh, nl := V(inf, inf, inf), V(-inf, -inf, -inf), 0
+			for sp := 1; sp < nb; sp++ {
+				if cnt[sp-1] > 0 {
+					ll, lh = vmin(ll, bl[sp-1]), vmax(lh, bh[sp-1])
+					nl += cnt[sp-1]
+				}
+				if nl == 0 || rCnt[sp] == 0 {
+					continue
+				}
+				cost := area(ll, lh)*float64(nl) + rArea[sp]*float64(rCnt[sp])
+				if cost < bestCost {
+					bestCost, ax, split = cost, a, sp
+				}
+			}
+		}
+		if ax < 0 {
+			if e-s > 8 {
+				// all centres coincide: split in the middle anyway
+				m := (s + e) / 2
+				build(s, m)
+				r := build(m, e)
+				nd.left, nd.count = r, 0
+				nodes[ni] = nd
+				return ni
+			}
+			nd.left, nd.count = int32(s), int32(e-s)
+			nodes[ni] = nd
+			return ni
+		}
+		c0, c1 := axisOf(clo, ax), axisOf(chi, ax)
+		i, j := s, e-1
+		for i <= j {
+			k := min(nb-1, int((axisOf(cen[order[i]], ax)-c0)/(c1-c0)*nb))
+			if k < split {
+				i++
+			} else {
+				order[i], order[j] = order[j], order[i]
+				j--
+			}
+		}
+		if i == s || i == e {
+			i = (s + e) / 2
+		}
+		build(s, i)
+		r := build(i, e)
+		nd.left, nd.count, nd.axis = r, 0, int32(ax)
+		nodes[ni] = nd
+		return ni
+	}
+	build(0, n)
+	return nodes, order
 }
 
 func (in *Interior) build(s, e int) int32 {
@@ -413,52 +598,84 @@ type iHit struct {
 
 // trace finds the nearest box hit along o + t d, t in (tmin, tmax).
 // skip is a box to ignore (the one a continued ray starts on).
+// The BVH is walked front to back: both children of a node are tested
+// against the ray, and only the ones it enters before the nearest hit so far
+// are visited, nearer one first.
 func (in *Interior) trace(o, d Vec3, tmin, tmax float64, skip int32, shadow bool) (iHit, bool) {
-	if len(in.nodes) == 0 {
+	if len(in.tnodes) == 0 {
 		return iHit{}, false
 	}
 	inv := invDir(d)
-	var stack [64]int32
-	sp := 0
-	stack[sp] = 0
-	sp++
 	best := iHit{t: tmax, box: -1}
+	nodes := in.tnodes
+	if t0, t1 := slab(nodes[0].lo, nodes[0].hi, o, inv); t0 > t1 || t1 < tmin || t0 > tmax {
+		return best, false
+	}
+	var stack [64]int32
+	var tent [64]float64
+	sp := 0
+	stack[0], tent[0] = 0, tmin
+	sp++
 	for sp > 0 {
 		sp--
+		if tent[sp] > best.t {
+			continue
+		}
 		ni := stack[sp]
-		nd := &in.nodes[ni]
-		t0, t1 := slab(nd.lo, nd.hi, o, inv)
-		if t0 > t1 || t1 < tmin || t0 > best.t {
-			continue
-		}
+		nd := &nodes[ni]
 		if nd.count == 0 {
-			// push the far child first so the near one is visited first
-			if axisOf(d, int(nd.axis)) >= 0 {
-				stack[sp] = nd.left
-				stack[sp+1] = ni + 1
-			} else {
-				stack[sp] = ni + 1
-				stack[sp+1] = nd.left
+			l, r := ni+1, nd.left
+			nl, nr := &nodes[l], &nodes[r]
+			a0, a1 := slab(nl.lo, nl.hi, o, inv)
+			b0, b1 := slab(nr.lo, nr.hi, o, inv)
+			hl := a0 <= a1 && a1 >= tmin && a0 <= best.t
+			hr := b0 <= b1 && b1 >= tmin && b0 <= best.t
+			switch {
+			case hl && hr:
+				// push the far child first so the near one is visited first
+				if a0 <= b0 {
+					stack[sp], tent[sp] = r, b0
+					stack[sp+1], tent[sp+1] = l, a0
+				} else {
+					stack[sp], tent[sp] = l, a0
+					stack[sp+1], tent[sp+1] = r, b0
+				}
+				sp += 2
+			case hl:
+				stack[sp], tent[sp] = l, a0
+				sp++
+			case hr:
+				stack[sp], tent[sp] = r, b0
+				sp++
 			}
-			sp += 2
 			continue
 		}
-		for _, bi := range in.idx[nd.left : nd.left+nd.count] {
+		for k := nd.left; k < nd.left+nd.count; k++ {
+			lb := &in.lb[k]
+			bi := lb.bi
 			if bi == skip {
 				continue
 			}
-			b := &in.Boxes[bi]
-			if shadow && b.Flags&(FNoShadow|FSeeThrough) != 0 {
+			lo, hi := lb.lo, lb.hi
+			if shadow && in.Boxes[bi].Flags&(FNoShadow|FSeeThrough) != 0 {
 				continue
 			}
-			lo, hi := b.Min, b.Max
-			if b.Door >= 0 {
-				if in.Doors[b.Door].Open > 0.98 {
+			if lb.door {
+				if in.Doors[in.Boxes[bi].Door].Open > 0.98 {
 					continue
 				}
 				lo, hi = in.boxNow(int(bi))
 			}
 			a0, a1 := slab(lo, hi, o, inv)
+			if lb.part {
+				// a piece of a longer box: if the ray passes through it,
+				// test the whole box (the ray may start inside it)
+				if a0 > a1 || a1 < tmin || a0 >= best.t {
+					continue
+				}
+				b := &in.Boxes[bi]
+				a0, a1 = slab(b.Min, b.Max, o, inv)
+			}
 			if a0 > a1 || a0 < tmin || a0 >= best.t {
 				continue
 			}
@@ -865,3 +1082,5 @@ func (b *IBox) lmSample(f int8, lo, hi Vec3, p Vec3) (Col, bool) {
 var numWorkers = sync.OnceValue(func() int { return max(1, min(16, runtimeNumCPU())) })
 
 func runtimeNumCPU() int { return runtime.NumCPU() }
+
+var dbgNodes, dbgLeaf int

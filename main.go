@@ -188,6 +188,9 @@ func main() {
 		}
 		g.bakeAllSync()
 		g.updateShipFX(0)
+		// CLISPACE_DEBUG=gpusim: time the CPU's share of a window frame
+		// whose Earth is drawn on the GPU (the GPU part is left out)
+		g.R.GPU = dbgFlags["gpusim"]
 		g.MapOpen = *mapView
 		g.layout()
 		g.U.Update(g.SimT)

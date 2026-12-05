@@ -223,6 +223,12 @@ func (r *Renderer) drawMeshes() {
 		if mi.M == nil || (mi.M == r.Skip && mi.M != nil) {
 			continue
 		}
+		if !r.sphereInView(mi.Pos, mi.M.Radius*mi.Scale) {
+			// wholly off screen or behind the camera: only its engine
+			// plumes and lights might still reach into the picture
+			r.meshExtras(mi)
+			continue
+		}
 		c := r.meshContext(mi)
 		if c == nil {
 			continue
@@ -238,6 +244,27 @@ func (r *Renderer) drawMeshes() {
 	for _, c := range ctxs {
 		r.meshExtras(c.mi)
 	}
+}
+
+// sphereInView reports whether a sphere (centre c relative to the camera,
+// radius rad) can show in the picture: it is not wholly behind the camera or
+// outside one of the four sides of the view.
+func (r *Renderer) sphereInView(c Vec3, rad float64) bool {
+	rad = rad*1.02 + 1e-6
+	x, y, z := c.Dot(r.R), c.Dot(r.Up), c.Dot(r.F)
+	if z < -rad {
+		return false
+	}
+	tx := r.cx / r.scale            // tan of the half width
+	ty := r.cy * r.Aspect / r.scale // tan of the half height
+	kx, ky := math.Sqrt(1+tx*tx), math.Sqrt(1+ty*ty)
+	if x-tx*z > rad*kx || -x-tx*z > rad*kx {
+		return false
+	}
+	if y-ty*z > rad*ky || -y-ty*z > rad*ky {
+		return false
+	}
+	return true
 }
 
 func (r *Renderer) meshContext(mi MeshInst) *meshCtx {
@@ -376,7 +403,7 @@ func (r *Renderer) fillG(a, b, c [3]float64, va, vb, vc gv, id, ti int32) bool {
 			iz := p0 + p1 + p2
 			z := 1 / iz
 			i := y*r.W + x
-			if z < r.Depth[i] {
+			if z < r.Depth[i] && !r.hidden(i) {
 				r.Depth[i] = z
 				k0, k1, k2 := p0*z, p1*z, p2*z
 				g.inst[i], g.tri[i] = id, ti

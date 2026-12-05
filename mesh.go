@@ -432,7 +432,7 @@ func (r *Renderer) drawMesh(mi MeshInst) {
 		return
 	}
 	dist := mi.Pos.Len()
-	if dist-m.Radius*mi.Scale > 1e5 {
+	if dist-m.Radius*mi.Scale > 1e5 || !r.sphereInView(mi.Pos, m.Radius*mi.Scale) {
 		return
 	}
 	// lighting

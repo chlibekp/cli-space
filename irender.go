@@ -13,37 +13,170 @@ type IView struct {
 	Reflect bool // trace mirror reflections on glossy floors
 }
 
-// drawInterior ray traces the interior over the space picture already in the
-// framebuffer. Pixels whose rays leave through windows or open hangar doors keep
-// the space picture (tinted by the glass).
-func (r *Renderer) drawInterior(v *IView) {
+// traceInterior ray traces the interior before the space picture is drawn.
+// It keeps the interior's own light, how much of the picture behind shows
+// through and the depth of each pixel, and marks the pixels where the space
+// picture can be seen at all (r.Vis), so Render traces only those: behind
+// walls, floors and closed doors nothing outside is drawn.
+func (r *Renderer) traceInterior(v *IView) {
 	if v == nil || v.In == nil {
 		return
 	}
-	if len(r.IMask) != len(r.FB) {
-		r.IMask = make([]bool, len(r.FB))
+	n := len(r.FB)
+	if len(r.IMask) != n {
+		r.IMask = make([]bool, n)
 	}
-	baked := v.In.baked.Load()
-	_ = baked
-	r.parallel(r.H, func(y0, y1 int) {
+	if len(r.iAcc) != n {
+		r.iAcc = make([]Col, n)
+		r.iTr = make([]Col, n)
+		r.iDep = make([]float64, n)
+		r.Vis = make([]bool, n)
+	}
+	trace := func(px, py int) {
+		sx := (float64(px) + 0.5 - r.cx) / r.scale
+		sy := (r.cy - float64(py) - 0.5) * r.Aspect / r.scale
+		d := v.F.Add(v.R.Mul(sx)).Add(v.U.Mul(sy)).Norm()
+		i := py*r.W + px
+		acc, tr, t, opaque := v.shadeRayT(v.In, v.Eye, d, 0)
+		r.iAcc[i] = acc
+		r.iTr[i] = tr
+		r.IMask[i] = opaque
+		r.iDep[i] = math.Inf(1)
+		if opaque {
+			r.iDep[i] = t * 0.001 * d.Dot(v.F)
+		}
+	}
+	if r.Adaptive && r.W >= 8 && r.H >= 8 {
+		r.traceInteriorAdaptive(trace)
+	} else {
+		r.parallel(r.H, func(y0, y1 int) {
+			for py := y0; py < y1; py++ {
+				for px := 0; px < r.W; px++ {
+					trace(px, py)
+				}
+			}
+		})
+	}
+	for i := range r.Vis {
+		tr := r.iTr[i]
+		r.Vis[i] = !r.IMask[i] && tr.R+tr.G+tr.B > 1e-4
+	}
+	r.visOn = true
+}
+
+// traceInteriorAdaptive traces every second pixel in x and y first, then
+// fills the pixels in between by interpolation where the surrounding samples
+// agree (all solid at a similar depth and colour, or all looking out through
+// the same glass) and traces the rest: walls, floors and ceilings are smooth,
+// so most of them are filled in, while edges, signs and lights are traced.
+func (r *Renderer) traceInteriorAdaptive(trace func(px, py int)) {
+	W, H := r.W, r.H
+	// pass 1: the coarse grid, including the last row and column
+	r.parallel((H+1)/2+1, func(a, z int) {
+		for k := a; k < z; k++ {
+			py := min(2*k, H-1)
+			if 2*k > H-1 && (H-1)%2 == 0 {
+				continue
+			}
+			for px := 0; px < W; px += 2 {
+				trace(px, py)
+			}
+			if (W-1)%2 == 1 {
+				trace(W-1, py)
+			}
+		}
+	})
+	const tol = 0.04 // relative colour difference
+	similar := func(a, b Col) bool {
+		la, lb := a.R+a.G+a.B, b.R+b.G+b.B
+		m := max(la, lb)*tol + 0.002
+		return abs32(a.R-b.R) < m && abs32(a.G-b.G) < m && abs32(a.B-b.B) < m
+	}
+	gridX := func(x int) bool { return x%2 == 0 || x == W-1 }
+	gridY := func(y int) bool { return y%2 == 0 || y == H-1 }
+	r.parallel(H, func(y0, y1 int) {
+		var cs [4]int
 		for py := y0; py < y1; py++ {
-			for px := 0; px < r.W; px++ {
-				sx := (float64(px) + 0.5 - r.cx) / r.scale
-				sy := (r.cy - float64(py) - 0.5) * r.Aspect / r.scale
-				d := v.F.Add(v.R.Mul(sx)).Add(v.U.Mul(sy)).Norm()
-				i := py*r.W + px
-				acc, tr, t, opaque := v.shadeRayT(v.In, v.Eye, d, 0)
-				if r.ovOn {
-					// GPU: the space picture is composited behind on the GPU
-					r.FB[i] = acc
-					r.ovTr[i] = tr
-				} else {
-					r.FB[i] = acc.Add(r.FB[i].MulC(tr))
+			ey := gridY(py)
+			for px := 0; px < W; px++ {
+				ex := gridX(px)
+				if ex && ey {
+					continue
 				}
-				r.IMask[i] = opaque
-				if opaque {
-					r.Depth[i] = t * 0.001 * d.Dot(v.F)
+				xa, ya := px&^1, py&^1
+				xb, yb := min(xa+2, W-1), min(ya+2, H-1)
+				nc := 0
+				switch {
+				case ex:
+					cs[0], cs[1], nc = ya*W+px, yb*W+px, 2
+				case ey:
+					cs[0], cs[1], nc = py*W+xa, py*W+xb, 2
+				default:
+					cs[0], cs[1], cs[2], cs[3], nc = ya*W+xa, ya*W+xb, yb*W+xa, yb*W+xb, 4
 				}
+				c0 := cs[0]
+				op := r.IMask[c0]
+				ok := true
+				dlo, dhi := r.iDep[c0], r.iDep[c0]
+				for k := 1; k < nc && ok; k++ {
+					c := cs[k]
+					if r.IMask[c] != op || !similar(r.iAcc[c], r.iAcc[c0]) || !similar(r.iTr[c], r.iTr[c0]) {
+						ok = false
+					}
+					dlo, dhi = min(dlo, r.iDep[c]), max(dhi, r.iDep[c])
+				}
+				if ok && op && dhi > dlo*1.03 {
+					ok = false
+				}
+				i := py*W + px
+				if !ok {
+					trace(px, py)
+					continue
+				}
+				var acc, tr Col
+				dep := 0.0
+				for k := 0; k < nc; k++ {
+					acc = acc.Add(r.iAcc[cs[k]])
+					tr = tr.Add(r.iTr[cs[k]])
+					dep += r.iDep[cs[k]]
+				}
+				f := 1 / float64(nc)
+				r.iAcc[i], r.iTr[i], r.IMask[i] = acc.Mul(f), tr.Mul(f), op
+				r.iDep[i] = math.Inf(1)
+				if op {
+					r.iDep[i] = dep * f
+				}
+			}
+		}
+	})
+}
+
+func abs32(x float32) float32 {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
+// drawInterior puts the traced interior (traceInterior) in front of the
+// space picture in the framebuffer. Pixels whose rays leave through windows
+// or open hangar doors keep the space picture (tinted by the glass).
+func (r *Renderer) drawInterior() {
+	r.visOn = false
+	if len(r.iAcc) != len(r.FB) {
+		return
+	}
+	r.parallel(r.H, func(y0, y1 int) {
+		for i := y0 * r.W; i < y1*r.W; i++ {
+			if r.ovOn {
+				// GPU: the space picture is composited behind on the GPU
+				r.FB[i] = r.iAcc[i]
+				r.ovTr[i] = r.iTr[i]
+			} else {
+				r.FB[i] = r.iAcc[i].Add(r.FB[i].MulC(r.iTr[i]))
+			}
+			if r.IMask[i] {
+				r.Depth[i] = r.iDep[i]
 			}
 		}
 	})

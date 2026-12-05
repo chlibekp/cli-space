@@ -73,9 +73,16 @@ type Renderer struct {
 	aTm      [][3]uint8
 	inAtmo   float64
 	IMask    []bool // interior pixels that are solid (not window or open space)
-	NoPost   bool   // Render leaves out glare and bloom (drawn after the interior)
-	Indoor   bool   // the camera is inside an interior
-	Skip     *Mesh  // mesh not to draw (the structure the camera is inside)
+	// visibility mask: while visOn, only pixels with Vis set are drawn (the
+	// rest are hidden behind an interior traced first)
+	Vis    []bool
+	visOn  bool
+	iAcc   []Col // traced interior: its own light,
+	iTr    []Col // how much of the picture behind shows through,
+	iDep   []float64
+	NoPost bool  // Render leaves out glare and bloom (drawn after the interior)
+	Indoor bool  // the camera is inside an interior
+	Skip   *Mesh // mesh not to draw (the structure the camera is inside)
 
 	// GPU rendering (see gpuscene.go)
 	GPU   bool     // the window can draw Earth and post-processing on the GPU
@@ -116,6 +123,10 @@ func (r *Renderer) Resize(w, h int, aspect float64) {
 }
 
 func (r *Renderer) parallel(n int, f func(y0, y1 int)) { parRows(n, f) }
+
+// hidden reports whether pixel i is covered by something drawn later (an
+// interior wall), so there is no need to trace it.
+func (r *Renderer) hidden(i int) bool { return r.visOn && !r.Vis[i] }
 
 func (r *Renderer) setupCamera() {
 	r.R, r.F, r.Up = r.CamQ.Right(), r.CamQ.Fwd(), r.CamQ.Up()
@@ -238,6 +249,9 @@ func (r *Renderer) drawBackground() {
 	r.parallel(r.H, func(y0, y1 int) {
 		for py := y0; py < y1; py++ {
 			for px := 0; px < r.W; px++ {
+				if r.hidden(py*r.W + px) {
+					continue
+				}
 				d := r.rayDir(float64(px)+0.5, float64(py)+0.5)
 				b := math.Asin(clamp(d.Dot(gz), -1, 1))
 				l := math.Atan2(d.Dot(gy), d.Dot(gx))
@@ -621,8 +635,11 @@ func (r *Renderer) traceBody(bc *bodyCtx) {
 	r.parallel(y1-y0, func(a, z int) {
 		for py := y0 + a; py < y0+z; py++ {
 			for px := x0; px < x1; px++ {
-				d := r.rayDir(float64(px)+0.5, float64(py)+0.5)
 				idx := py*r.W + px
+				if r.hidden(idx) {
+					continue
+				}
+				d := r.rayDir(float64(px)+0.5, float64(py)+0.5)
 				col, depth, hit := r.shadePixel(bc, b, d, r.FB[idx], r.Depth[idx])
 				if hit {
 					r.FB[idx] = col
@@ -633,6 +650,19 @@ func (r *Renderer) traceBody(bc *bodyCtx) {
 			}
 		}
 	})
+}
+
+// visNear reports whether any pixel within one of (x, y) is visible (the
+// coarse samples of traceAdaptive are corners for those).
+func (r *Renderer) visNear(x, y int) bool {
+	for yy := max(y-1, 0); yy <= min(y+1, r.H-1); yy++ {
+		for xx := max(x-1, 0); xx <= min(x+1, r.W-1); xx++ {
+			if r.Vis[yy*r.W+xx] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // traceAdaptive traces every second pixel in x and y first, then fills the
@@ -659,6 +689,9 @@ func (r *Renderer) traceAdaptive(bc *bodyCtx, x0, y0, x1, y1 int) {
 			}
 			for px := gx0; px <= gx1; px += 2 {
 				idx := py*r.W + px
+				if r.visOn && !r.visNear(px, py) {
+					continue // no pixel around this sample shows
+				}
 				d := r.rayDir(float64(px)+0.5, float64(py)+0.5)
 				col, depth, hit := r.shadePixel(bc, b, d, r.FB[idx], r.Depth[idx])
 				r.aSt[idx] = 1
@@ -677,6 +710,9 @@ func (r *Renderer) traceAdaptive(bc *bodyCtx, x0, y0, x1, y1 int) {
 		for py := y0 + a; py < y0+z; py++ {
 			for px := x0; px < x1; px++ {
 				idx := py*r.W + px
+				if r.hidden(idx) {
+					continue
+				}
 				ex, ey := px&1 == 0, py&1 == 0
 				if ex && ey && px >= gx0 && py >= gy0 && r.aSt[idx] != 0 {
 					if r.aSt[idx] == 2 {
